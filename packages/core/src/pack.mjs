@@ -5,10 +5,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { transform } from 'esbuild';
-import { encodeTpk, encodeTpkGzip } from './tpk.mjs';
+import { gzipSync } from 'node:zlib';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
-import { splitGroups, renderLoaderHtml } from './assemble.mjs';
+import { renderLoaderHtml, splitBigFiles, buildOutputs } from './assemble.mjs';
 import { pruneUnreferenced } from './prune.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
@@ -71,21 +71,15 @@ export async function pack(siteDir, outDir, opts = {}) {
   });
   const files = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
 
-  const { text, stored } = splitGroups(files);
-  const outputs = [];
-  const groups = [];
-  const groupBytes = [];
-  if (text.length) {
-    const bytes = await encodeTpkGzip(text, { level: opts.gzipLevel ?? 9 });
-    outputs.push({ path: 'g0.tpk', bytes, contentType: 'application/octet-stream', group: 'text' });
-    groups.push(['g0.tpk', 1]); groupBytes.push(bytes);
-  }
-  if (stored.length) {
-    const bytes = encodeTpk(stored);
-    const name = text.length ? 'g1.tpk' : 'g0.tpk';
-    outputs.push({ path: name, bytes, contentType: 'application/octet-stream', group: 'stored' });
-    groups.push([name, 0]); groupBytes.push(bytes);
-  }
+  // —— 大文件分片（>7.8MB 拆 .tpkpartN）+ 分组多卷（每卷 ≤ 8.4MB 平台单文件上限）——
+  const splitThreshold = opts.splitThreshold ?? 7_800_000;
+  const { files: splitFiles, splits } = splitBigFiles(files, splitThreshold);
+  const level = opts.gzipLevel ?? 9;
+  const { outputs: groupOutputs, groups } = await buildOutputs(splitFiles, {
+    gzip: (u8) => Promise.resolve(new Uint8Array(gzipSync(u8, { level, mtime: 0 }))),
+  });
+  const outputs = groupOutputs.map((o) => ({ ...o, contentType: 'application/octet-stream' }));
+  const groupBytes = outputs.map((o) => o.bytes);
 
   const template = fs.readFileSync(new URL('./loader-template.html', import.meta.url), 'utf8');
   const minify = opts.minifyLoader === false
@@ -105,19 +99,20 @@ export async function pack(siteDir, outDir, opts = {}) {
   const deliverables = opts.single ? outputs.filter((o) => o.group === 'loader') : outputs;
   for (const o of deliverables) fs.writeFileSync(path.join(outDir, o.path), o.bytes);
 
-  const report = buildReport(rawFiles, files, deliverables, stages, opts, pruned);
+  const report = buildReport(rawFiles, files, deliverables, stages, opts, pruned, splits);
   fs.writeFileSync(path.join(outDir, 'tpack-report.json'), JSON.stringify(report, null, 2));
   fs.writeFileSync(path.join(outDir, 'tpack-manifest.json'), JSON.stringify({
     format: 'tapepack/0',
     entry: 'index.html',
     single: !!opts.single,
     groups: groups.map(([p, gz]) => ({ path: p, gzip: !!gz })),
+    splitFiles: splits.map((s) => ({ path: s.path, parts: s.parts })),
     files: files.map((f) => f.path),
   }, null, 2));
   return { outputs, report };
 }
 
-function buildReport(rawFiles, optimizedFiles, outputs, stages, opts, pruned = []) {
+function buildReport(rawFiles, optimizedFiles, outputs, stages, opts, pruned = [], splits = []) {
   const before = rawFiles.reduce((s, f) => s + f.bytes.length, 0);
   const afterOpt = optimizedFiles.reduce((s, f) => s + f.bytes.length, 0);
   const after = outputs.reduce((s, o) => s + o.bytes.length, 0);
@@ -132,6 +127,7 @@ function buildReport(rawFiles, optimizedFiles, outputs, stages, opts, pruned = [
       bytes: pruned.reduce((s, d) => s + d.bytes, 0),
       files: pruned.map((d) => d.path),
     },
+    splits,
     afterOptimize: { files: optimizedFiles.length, bytes: afterOpt },
     stages,
     output: {

@@ -7,7 +7,7 @@ import * as esbuild from 'esbuild-wasm';
 import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
 import { unzipSync, zipSync, strToU8 } from 'fflate';
 import { encodeTpk } from '@tapepack/core/src/tpk.mjs';
-import { splitGroups, renderLoaderHtml } from '@tapepack/core/src/assemble.mjs';
+import { renderLoaderHtml, splitBigFiles, buildOutputs } from '@tapepack/core/src/assemble.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
@@ -149,23 +149,12 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     } catch { /* 保真优先：压不动的保持原样 */ }
   }
 
-  // 3) 分组 → tpk → loader
+  // 3) 大文件分片 + 分组多卷 → loader
   const optimized = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
-  const { text, stored } = splitGroups(optimized);
-  const outputs = [];
-  const groups = [];
-  const groupBytes = [];
-  if (text.length) {
-    const bytes = await gzipU8(encodeTpk(text));
-    outputs.push({ path: 'g0.tpk', bytes, group: 'text' });
-    groups.push(['g0.tpk', 1]); groupBytes.push(bytes);
-  }
-  if (stored.length) {
-    const bytes = encodeTpk(stored);
-    const name = text.length ? 'g1.tpk' : 'g0.tpk';
-    outputs.push({ path: name, bytes, group: 'stored' });
-    groups.push([name, 0]); groupBytes.push(bytes);
-  }
+  const { files: splitFiles, splits } = splitBigFiles(optimized);
+  const { outputs: groupOutputs, groups } = await buildOutputs(splitFiles, { gzip: gzipU8 });
+  const outputs = groupOutputs;
+  const groupBytes = outputs.map((o) => o.bytes);
   const minify = async (tpl) => {
     const m = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
     if (m) { const r = await es.transform(m[1], { minify: true, target: 'es2020' }); tpl = tpl.replace(m[0], '<script>' + r.code + '</script>'); }

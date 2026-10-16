@@ -1,7 +1,92 @@
-// 分组装配（零 Node 依赖，浏览器/Node 双端）：文本/存储分组、loader 渲染。
+// 分组装配（零 Node 依赖，浏览器/Node 双端）：文本/存储分组、分卷、大文件分片、loader 渲染。
 // 浏览器端（web）与 CLI/MCP（pack.mjs）共用，保证产物格式完全一致。
 
-/** gzip 收益明显、进文本组的扩展名；其余进存储组 */
+import { encodeTpk } from './tpk.mjs';
+
+/** SiteRegistry 单文件硬上限：350 块 × 24,000B = 8.4MB */
+export const MAX_CHAIN_FILE = 350 * 24_000;
+export const SPLIT_SUFFIX = '.tpkpart'; // 大文件分片后缀：<name>.tpkpart0..N
+
+/**
+ * 大文件分片：超过阈值的文件拆成若干 <name>.tpkpartN（loader 解压后自动拼回）。
+ * 平台单文件上限 8.4MB——esbuild.wasm 这类 12MB 资产必须分片才能上链。
+ */
+export function splitBigFiles(files, threshold = 7_800_000) {
+  const out = [], splits = [];
+  for (const f of files) {
+    if (f.bytes.length <= threshold) { out.push(f); continue; }
+    const n = Math.ceil(f.bytes.length / threshold);
+    for (let i = 0; i < n; i++) {
+      out.push({ path: f.path + SPLIT_SUFFIX + i, bytes: f.bytes.subarray(i * threshold, (i + 1) * threshold) });
+    }
+    splits.push({ path: f.path, bytes: f.bytes.length, parts: n });
+  }
+  return { files: out, splits };
+}
+
+/**
+ * 分组 → 卷：文本组 gzip（可多卷）、存储组原样（可多卷）。
+ * 每卷编码后必须 ≤ MAX_CHAIN_FILE；文本卷超限时把末尾文件挪到下一卷重编（gzip 体积无法精确预算）。
+ * 卷名：文本 g0.tpk, g0b.tpk, g0c…；存储 g1.tpk, g1b…；只有存储组时存储组用 g0。
+ * @param {object[]} files 已分片、已优化的站点文件
+ * @param {{ gzip?: (u8: Uint8Array) => Promise<Uint8Array>, textBudget?: number, storedBudget?: number }} [opts]
+ *   gzip 必须提供（Node：tpk.mjs 的 encodeTpkGzip；浏览器：CompressionStream 封装）
+ */
+export async function buildOutputs(files, opts = {}) {
+  if (!opts.gzip) throw new Error('buildOutputs: opts.gzip required');
+  const { text, stored } = splitGroups(files);
+  const outputs = [], groups = [];
+
+  const volName = (base, i) => (i === 0 ? `${base}.tpk` : `${base}${String.fromCharCode(97 + i)}.tpk`);
+
+  // 文本组先行（构建顺序即产物顺序：g0 起；超限则把桶尾文件下沉到下一桶重编）
+  if (text.length) {
+    const budget = opts.textBudget ?? 9_000_000;
+    let buckets = [[]], acc = 0;
+    for (const f of text) {
+      if (buckets[buckets.length - 1].length && acc + f.bytes.length > budget) { buckets.push([]); acc = 0; }
+      buckets[buckets.length - 1].push(f); acc += f.bytes.length;
+    }
+    for (let bi = 0; bi < buckets.length; bi++) {
+      let bucket = buckets[bi];
+      let encoded = await opts.gzip(encodeTpk(bucket));
+      while (encoded.length > MAX_CHAIN_FILE && bucket.length > 1) {
+        const moved = bucket.pop();
+        if (!buckets[bi + 1]) buckets[bi + 1] = [];
+        buckets[bi + 1].unshift(moved);
+        encoded = await opts.gzip(encodeTpk(bucket));
+      }
+      if (encoded.length > MAX_CHAIN_FILE) throw new Error(`文本卷超限且无法再分（单文件压缩后仍 > 8.4MB）`);
+      buckets[bi] = bucket; // 可能已变小
+      outputs.push({ path: volName('g0', bi), bytes: encoded, group: 'text' });
+      groups.push([volName('g0', bi), 1]);
+    }
+  }
+
+  // 存储组：按原始字节贪心装箱（编码近似恒等，预算可靠）
+  if (stored.length) {
+    const base = text.length ? 'g1' : 'g0';
+    const budget = opts.storedBudget ?? 8_000_000;
+    let vol = [], volBytes = 0, vi = 0;
+    for (const f of stored) {
+      if (vol.length && volBytes + f.bytes.length > budget) {
+        outputs.push({ path: volName(base, vi), bytes: encodeTpk(vol), group: 'stored' });
+        groups.push([volName(base, vi), 0]);
+        vi++; vol = []; volBytes = 0;
+      }
+      vol.push(f); volBytes += f.bytes.length;
+    }
+    if (vol.length) {
+      outputs.push({ path: volName(base, vi), bytes: encodeTpk(vol), group: 'stored' });
+      groups.push([volName(base, vi), 0]);
+    }
+    for (const o of outputs.filter((x) => x.group === 'stored')) {
+      if (o.bytes.length > MAX_CHAIN_FILE) throw new Error(`存储卷超限 ${o.path}: ${o.bytes.length} > ${MAX_CHAIN_FILE}（单文件本身超限？）`);
+    }
+  }
+
+  return { outputs, groups };
+}
 export const TEXT_EXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'xml', 'map', 'webmanifest', 'csv']);
 
 /** 内层结构分组的产物描述；真正编码见 tpk.mjs 的 encodeTpk / encodeTpkGzip */

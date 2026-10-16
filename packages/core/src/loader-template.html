@@ -99,7 +99,19 @@
         }).then(ingest);
       });
     }
-    return Promise.all(jobs).then(function () { return render(files); });
+    return Promise.all(jobs).then(function () {
+      // 分片文件重组：>8MB 的文件被打散为 <name>.tpkpartN，这里零拷贝拼回原路径
+      var keys = Array.from(files.keys());
+      for (var ki = 0; ki < keys.length; ki++) {
+        var key = keys[ki];
+        if (!/\.tpkpart0$/.test(key)) continue;
+        var base = key.slice(0, -'.tpkpart0'.length), parts = [], k = 0;
+        while (files.has(base + '.tpkpart' + k)) { parts.push(files.get(base + '.tpkpart' + k)); k++; }
+        files.set(base, new Blob(parts, { type: typeOf(base) }));
+        for (var j = 0; j < k; j++) files.delete(base + '.tpkpart' + j);
+      }
+      return render(files);
+    });
   };
 
   // 2) 渲染入口页
