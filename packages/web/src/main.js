@@ -17,16 +17,21 @@ zipInput.onchange = () => { if (zipInput.files[0]) takeZip(zipInput.files[0]); }
 
 function fmt(b) { return b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB' : (b / 1024).toFixed(1) + ' KB'; }
 
+function showPicked(label, files) {
+  $('demoBanner').hidden = label !== 'demo';
+  $('picked').innerHTML = `<b>${label === 'demo' ? '内置示例站点' : label}</b> · ${files.length} 文件 · ${fmt(files.reduce((s, f) => s + f.bytes.length, 0))}`;
+  const ul = $('files').querySelector('ul'); ul.textContent = '';
+  $('files').hidden = false;
+  for (const f of files.slice(0, 200)) { const li = document.createElement('li'); li.textContent = `${f.path} (${f.bytes.length}B)`; ul.append(li); }
+  $('run').disabled = false;
+}
+
 async function takeZip(file) {
   try {
     const files = readZip(await file.arrayBuffer());
     if (!files.length) throw new Error('zip 里没有可用文件');
     current = { files };
-    $('picked').innerHTML = `<b>${file.name}</b> · ${files.length} 文件 · ${fmt(files.reduce((s, f) => s + f.bytes.length, 0))}`;
-    const ul = $('files').querySelector('ul'); ul.textContent = '';
-    $('files').hidden = false;
-    for (const f of files.slice(0, 200)) { const li = document.createElement('li'); li.textContent = `${f.path} (${f.bytes.length}B)`; ul.append(li); }
-    $('run').disabled = false;
+    showPicked(file.name, files);
   } catch (e) { alert('读取失败：' + e.message); }
 }
 
@@ -88,18 +93,21 @@ function download(name, u8) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-// —— E2E 自测模式：?e2e=1 自动拉取内置 fixture 跑全流程（无文件选择器环境下用）——
-if (new URLSearchParams(location.search).get('e2e')) {
+// —— 示例站点：显式按钮加载；?e2e=1 是同一入口的自动化别名（也会显示示例横幅）——
+async function loadDemo() {
   const paths = ['index.html', 'page2.html', 'css/site.css', 'css/base.css', 'js/app.js', 'js/lib/util.js', 'js/lib/lazy.js', 'js/big-data.js', 'data.json', 'img/logo.svg', 'img/pixel.png', 'img/blob.bin'];
-  try {
-    const files = [];
-    for (const p of paths) {
-      const r = await fetch('/fixture-site/' + p);
-      if (!r.ok) throw new Error('fixture 缺 ' + p);
-      files.push({ path: p, bytes: new Uint8Array(await r.arrayBuffer()) });
-    }
-    current = { files };
-    $('run').disabled = false;
-    $('run').click();
-  } catch (e) { window.__tapepackE2E = { ok: false, error: String(e.message || e) }; }
+  const files = [];
+  for (const p of paths) {
+    const r = await fetch((import.meta.env.BASE_URL || '/') + 'fixture-site/' + p);
+    if (!r.ok) throw new Error('示例文件缺 ' + p);
+    files.push({ path: p, bytes: new Uint8Array(await r.arrayBuffer()) });
+  }
+  current = { files };
+  showPicked('demo', files);
+}
+$('loadDemo').onclick = () => loadDemo().catch((e) => alert('示例加载失败：' + e.message));
+
+if (new URLSearchParams(location.search).get('e2e')) {
+  try { await loadDemo(); $('run').click(); }
+  catch (e) { window.__tapepackE2E = { ok: false, error: String(e.message || e) }; }
 }

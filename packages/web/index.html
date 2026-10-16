@@ -39,8 +39,12 @@ a{color:var(--accent)}
 <p class="sub">DeWEB 链上前端压缩 —— 全程在你的浏览器里完成，不上传任何文件。压缩比 ≈ 省钱比。</p>
 
 <div class="card">
+  <div id="demoBanner" hidden style="background:#fff6e5;border-left:4px solid #d08700;padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:14px">
+    <b>示例模式</b>：正在使用内置示例站点（未上传任何文件）。拖入你自己的 zip 即可替换。
+  </div>
   <div id="drop" class="drop"><b>拖入站点 zip</b>（或点击选择；须含根 index.html）<br>
   <span class="note">zip 内有单一顶层目录也可以</span></div>
+  <div style="margin-top:8px;text-align:center"><button id="loadDemo" style="font-size:13px;padding:6px 14px;color:var(--dim)">没有站点？试试内置示例</button></div>
   <input id="zipInput" type="file" accept=".zip" hidden>
   <div id="picked" style="margin-top:10px"></div>
   <div style="margin-top:14px">
