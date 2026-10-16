@@ -1,96 +1,108 @@
-// 生成自包含的部署页（deploy.html）：所有 calldata 在生成时预编码并内嵌，
-// 页面只做「连钱包 → 切链 → 逐笔 eth_sendTransaction」。不接触私钥，签名全在用户钱包里。
+// 生成自包含的部署页（deploy.html）v2 —— 运行时参数版。
 //
-//   tapepack deploy-page <outDir> --container 0x... --chain xlayer [--site 1.2.344]
+//   tapepack deploy-page <outDir> [--container 0x...（默认值）] [--chain xlayer] [--site 名字]
 //
-// 特性：
-//   - 断点续传：每笔调用按 calldata 哈希记进 localStorage，重开页面自动跳过已完成笔
-//   - 费用预估：按链当前 gasPrice 实时算总费用显示
-//   - 部署完可读链复核（走公共 RPC，X Layer/BNB/Base 均支持浏览器跨域）
+// 页面内嵌产物文件（base64），容器地址 / 链在页面上填写，calldata 现场编码：
+//   - SHA-256 用浏览器原生 crypto.subtle
+//   - ABI 编码（putFile/appendChunk/setFallback）页内实现，与内核 buildDeployPlan 逐字节一致
+//   - 断点续传按 容器+链+文件sha 记 localStorage
+// 仍然不接触私钥：签名全在用户钱包。
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildDeployPlan } from './deploy-plan.mjs';
 import { chainByKey } from './chains.mjs';
+import { CHUNK_MAX } from './estimate.mjs';
+import { SELECTORS } from './deploy-plan.mjs';
 
-export function generateDeployPage(outDir, { container, chainKey = 'xlayer', siteName = '', fallback = '/index.html' } = {}) {
-  const chain = chainByKey(chainKey);
-  if (!chain) throw new Error('unknown chain: ' + chainKey);
-
-  const outputs = fs.readdirSync(outDir)
-    .filter((n) => !n.startsWith('tpack-') && n !== 'deploy.html')
-    .map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(outDir, n))) }));
-  if (!outputs.length) throw new Error(`no outputs in ${outDir}`);
-
-  const plan = buildDeployPlan(outputs, container, { fallback });
-
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const calls = plan.calls.map((c) => ({
-    op: c.op, path: c.path, data: c.data,
-    sha256: c.sha256 || null, expectIndex: c.expectIndex ?? null,
-    gasEstimate: c.gasEstimate,
-  }));
-
-  const html = `<!doctype html>
+const PAGE = `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>tapePack 部署 · ${esc(siteName || container)}</title>
+<title>tapePack 部署</title>
 <style>
-body{font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:860px;margin:32px auto;padding:0 16px;color:#111}
+body{font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:880px;margin:32px auto;padding:0 16px;color:#111}
 .mono{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all}
-table{border-collapse:collapse;width:100%;margin:12px 0}
-td{border-bottom:1px solid #eee;padding:6px 4px;vertical-align:top}
+table{border-collapse:collapse;width:100%;margin:12px 0}td{border-bottom:1px solid #eee;padding:6px 4px;vertical-align:top}
+input,select{font:15px ui-monospace,Menlo,monospace;padding:8px;width:420px;max-width:100%}
 button{font-size:15px;padding:9px 18px;margin:6px 10px 6px 0}
 #log{white-space:pre-wrap;background:#f6f6f6;padding:12px;border-radius:8px;min-height:3em;max-height:320px;overflow:auto}
-.ok{color:#0a7a2f}.bad{color:#b3261e}.warn{color:#a15c00}.dim{color:#777}
+.ok{color:#0a7a2f}.bad{color:#b3261e}.dim{color:#777}
 .note{background:#eef4ff;border-left:4px solid #3b6fd6;padding:10px 14px;margin:14px 0}
-h2{font-size:17px;margin-top:28px}
-.st-done{color:#0a7a2f}.st-skip{color:#777}.st-fail{color:#b3261e}.st-wait{color:#333}
+h2{font-size:17px;margin-top:26px}
+.st-done{color:#0a7a2f}.st-fail{color:#b3261e}.st-wait{color:#333}
 </style></head><body>
 <h1>tapePack 上链部署</h1>
-<div class="note">本页由 tapePack 生成，<b>不接触私钥</b>：所有交易由你的浏览器钱包签名。每笔完成后进度记入本页 localStorage，中途断开可重开本页续传。</div>
+<div class="note">本页由 tapePack 生成：<b>站点文件已内嵌</b>，容器地址与链在下方填写。所有交易由浏览器钱包签名，本页不接触私钥。每笔完成进度记入 localStorage，中断可续。</div>
 
 <h2>参数</h2>
 <table>
-<tr><td>链</td><td class="mono">${esc(chain.name)}（chainId ${chain.chainId}，付 ${chain.currency}）</td></tr>
-<tr><td>容器</td><td class="mono">${esc(container)}</td></tr>
-${siteName ? `<tr><td>站点名</td><td class="mono">${esc(siteName)}.tape（部署后可访问）</td></tr>` : ''}
-<tr><td>交易笔数</td><td class="mono">${calls.length}（putFile / appendChunk / setFallback / removeFile）</td></tr>
-<tr><td>当前 gasPrice</td><td class="mono" id="gp">—</td></tr>
-<tr><td>预估总费用</td><td class="mono" id="cost">—</td></tr>
+<tr><td>容器地址</td><td><input id="container" placeholder="0x…（持有该容器的钱包稍后签名）"></td></tr>
+<tr><td>链</td><td><select id="chain"></select></td></tr>
+<tr><td>站点名（可选）</td><td><input id="siteName" placeholder="如 1.2.344（仅展示用）"></td></tr>
 </table>
-
-<button id="connect">1. 连接钱包并切到 ${esc(chain.name)}</button>
-<button id="run" disabled>2. 全部部署（逐笔签名）</button>
-<button id="verify" disabled>3. 读链复核</button>
+<button id="plan">1. 计算调用清单</button>
+<button id="connect" disabled>2. 连接钱包并切链</button>
+<button id="run" disabled>3. 全部部署（逐笔签名）</button>
+<button id="verify" disabled>4. 读链复核</button>
+<div id="meta" class="mono dim"></div>
 <div id="log" class="mono"></div>
 <h2>交易清单</h2>
 <table id="rows"></table>
-
 <script>
-const CHAIN = ${JSON.stringify({ chainIdHex: '0x' + chain.chainId.toString(16), name: chain.name, currency: chain.currency, rpc: chain.rpcs[0], explorer: chain.explorer, registry: chain.registry })};
-const CONTAINER = ${JSON.stringify(container)};
-const CALLS = ${JSON.stringify(calls)};
-const DONE_KEY = 'tapepack-deploy:' + CONTAINER.toLowerCase() + ':' + CHAIN.chainIdHex;
+const FILES = __FILES__;          // [[name, base64], ...]
+const CHAINS = __CHAINS__;        // { key: {chainIdHex,name,currency,rpc,explorer,registry} }
+const CHUNK = __CHUNK__;
 const $ = (id) => document.getElementById(id);
 const log = (m, c) => { const d = document.createElement('div'); if (c) d.className = c; d.textContent = m; $('log').append(d); $('log').scrollTop = 1e9; };
-const done = new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]'));
 
-// —— 费用预估（生成时给的 gasEstimate × 当前 gasPrice）——
-(async () => {
-  try {
-    const j = await (await fetch(CHAIN.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_gasPrice', params: [] }) })).json();
-    const gwei = parseInt(j.result, 16) / 1e9;
-    const gasSum = CALLS.reduce((s, c) => s + Number(c.gasEstimate), 0);
-    $('gp').textContent = gwei + ' gwei';
-    $('cost').textContent = (gasSum * gwei / 1e9).toPrecision(3) + ' ' + CHAIN.currency + '（按当前 gasPrice 估）';
-  } catch (e) { $('cost').textContent = '取价失败（不影响部署）'; }
-})();
+const selBox = $('chain');
+for (const [k, c] of Object.entries(CHAINS)) { const o = document.createElement('option'); o.value = k; o.textContent = c.name + '（付 ' + c.currency + '）'; selBox.append(o); }
 
-// —— 交易清单渲染 ——
-const rows = $('rows');
+// —— 基础编码 ——
+const w = (n) => BigInt(n).toString(16).padStart(64, '0');
+const padR = (h) => h.padEnd(Math.ceil(h.length / 64) * 64, '0');
+const bytesToHex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function sha256Hex(u8) { return '0x' + bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', u8))); }
+const b64ToU8 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+function encStr(s) { const h = bytesToHex(new TextEncoder().encode(s)); return w(h.length / 2) + padR(h); }
+function encBytes(h) { return w(h.length / 2) + padR(h); }
+const SEL = __SEL__;
+
+async function buildCalls(container, files) {
+  const calls = [];
+  for (const [name, b64] of files) {
+    const u8 = b64ToU8(b64);
+    const dataHex = bytesToHex(u8);
+    const sha = await sha256Hex(u8);
+    const ct = name.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream';
+    const chunks = Math.max(1, Math.ceil(u8.length / CHUNK));
+    // putFile(address,string,string,bytes32,bytes)：头 5 字，后 3 个动态参的偏移从头部末尾起算
+    const H = 5 * 32;
+    const pHex = bytesToHex(new TextEncoder().encode(name));
+    const ctHex = bytesToHex(new TextEncoder().encode(ct));
+    const firstHex = dataHex.slice(0, CHUNK * 2);
+    // 注意：偏移以字节计，padR 返回的是十六进制字符（÷2 才是字节）
+    const offP = H, offCt = H + 32 + padR(pHex).length / 2, offD = offCt + 32 + padR(ctHex).length / 2;
+    calls.push({ op: 'putFile', path: name, sha256: sha,
+      data: SEL.putFile + w(BigInt(container)) + w(offP) + w(offCt) + sha.slice(2).padStart(64, '0') + w(offD) + encStr(name) + encStr(ct) + encBytes(firstHex) });
+    for (let i = 1; i < chunks; i++) {
+      const seg = dataHex.slice(i * CHUNK * 2, Math.min((i + 1) * CHUNK * 2, dataHex.length));
+      // appendChunk(address,string,uint256,bytes)
+      const Hp = 4 * 32;
+      const offQ = Hp, offS = Hp + 32 + padR(pHex).length / 2;
+      calls.push({ op: 'appendChunk', path: name, expectIndex: i,
+        data: SEL.appendChunk + w(BigInt(container)) + w(offQ) + w(i) + w(offS) + encStr(name) + encBytes(seg) });
+    }
+  }
+  calls.push({ op: 'setFallback', path: '/index.html',
+    data: SEL.setFallback + w(BigInt(container)) + w(2 * 32) + encStr('/index.html') });
+  return calls;
+}
+
+let CALLS = [], CHAIN = null, account = null, done = new Set();
+
 function render() {
-  rows.textContent = '';
+  const rows = $('rows'); rows.textContent = '';
   CALLS.forEach((c, i) => {
     const tr = document.createElement('tr');
     const st = done.has(i) ? '<span class="st-done">已完成</span>' : '<span class="st-wait">待发</span>';
@@ -98,27 +110,38 @@ function render() {
     rows.append(tr);
   });
 }
-render();
+
+$('plan').onclick = async () => {
+  const container = $('container').value.trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(container)) { log('容器地址格式不对。', 'bad'); return; }
+  CHAIN = CHAINS[$('chain').value];
+  CALLS = await buildCalls(container.toLowerCase(), FILES);
+  done = new Set(JSON.parse(localStorage.getItem('tpk:' + container.toLowerCase() + ':' + CHAIN.chainIdHex) || '[]'));
+  window.__tpkCalls = CALLS; // 供自动化核对
+  const bytes = FILES.reduce((s, [, b]) => s + atob(b).length, 0);
+  $('meta').textContent = CALLS.length + ' 笔 · ' + FILES.length + ' 文件 · ' + bytes + ' 字节 · ' + CHAIN.name;
+  render();
+  log('调用清单就绪。');
+  $('connect').disabled = false;
+};
 
 const rpc = (m, p) => window.ethereum.request({ method: m, params: p });
-let account = null;
 
 $('connect').onclick = async () => {
   if (!window.ethereum) { log('未检测到浏览器钱包。', 'bad'); return; }
   try {
     [account] = await rpc('eth_requestAccounts', []);
     log('已连接 ' + account);
-    const id = await rpc('eth_chainId', []);
-    if (id !== CHAIN.chainIdHex) {
-      try { await rpc('wallet_switchEthereumChain', [{ chainId: CHAIN.chainIdHex }]); }
+    const want = CHAIN.chainIdHex;
+    if ((await rpc('eth_chainId', [])) !== want) {
+      try { await rpc('wallet_switchEthereumChain', [{ chainId: want }]); }
       catch (e) {
         if (e.code === 4902 || /Unrecognized|not been added/i.test(String(e && e.message))) {
-          await rpc('wallet_addEthereumChain', [{ chainId: CHAIN.chainIdHex, chainName: CHAIN.name, nativeCurrency: { name: CHAIN.currency, symbol: CHAIN.currency, decimals: 18 }, rpcUrls: [CHAIN.rpc], blockExplorerUrls: [CHAIN.explorer] }]);
+          await rpc('wallet_addEthereumChain', [{ chainId: want, chainName: CHAIN.name, nativeCurrency: { name: CHAIN.currency, symbol: CHAIN.currency, decimals: 18 }, rpcUrls: [CHAIN.rpc], blockExplorerUrls: [CHAIN.explorer] }]);
         } else throw e;
       }
     }
-    const id2 = await rpc('eth_chainId', []);
-    if (id2 !== CHAIN.chainIdHex) { log('钱包不在 ' + CHAIN.name + '，停止。', 'bad'); return; }
+    if ((await rpc('eth_chainId', [])) !== want) { log('钱包不在 ' + CHAIN.name + '，停止。', 'bad'); return; }
     log('已切到 ' + CHAIN.name + '。');
     $('run').disabled = false;
   } catch (e) { log('连接失败：' + (e && e.message || e), 'bad'); }
@@ -136,61 +159,69 @@ async function waitTx(hash) {
 $('run').onclick = async () => {
   if (!account) { log('先连接钱包。', 'bad'); return; }
   $('run').disabled = true;
+  const KEY = 'tpk:' + $('container').value.trim().toLowerCase() + ':' + CHAIN.chainIdHex;
   try {
     for (let i = 0; i < CALLS.length; i++) {
       if (done.has(i)) continue;
       const c = CALLS[i];
       log('发送 ' + (i + 1) + '/' + CALLS.length + '：' + c.op + ' ' + c.path);
-      const gas = await rpc('eth_estimateGas', [{ from: account, to: CONTAINER, data: c.data }]);
-      const hash = await rpc('eth_sendTransaction', [{ from: account, to: CONTAINER, data: c.data, chainId: CHAIN.chainIdHex, gas: '0x' + Math.ceil(parseInt(gas, 16) * 1.3).toString(16) }]);
+      const gas = await rpc('eth_estimateGas', [{ from: account, to: $('container').value.trim(), data: c.data }]);
+      const hash = await rpc('eth_sendTransaction', [{ from: account, to: $('container').value.trim(), data: c.data, chainId: CHAIN.chainIdHex, gas: '0x' + Math.ceil(parseInt(gas, 16) * 1.3).toString(16) }]);
       log('  tx ' + hash, 'dim');
-      const ok = await waitTx(hash);
-      if (!ok) { log('  失败（回滚）。请检查钱包权限后重试；已完成笔不会重发。', 'bad'); break; }
+      if (!(await waitTx(hash))) { log('  失败（回滚）。已完成的笔已保存，可重试。', 'bad'); break; }
       done.add(i);
-      localStorage.setItem(DONE_KEY, JSON.stringify([...done]));
+      localStorage.setItem(KEY, JSON.stringify([...done]));
       render();
     }
     if (done.size === CALLS.length) { log('全部完成。', 'ok'); $('verify').disabled = false; }
     else $('run').disabled = false;
-  } catch (e) {
-    log('中断：' + (e && e.message || e), 'bad');
-    $('run').disabled = false;
-  }
+  } catch (e) { log('中断：' + (e && e.message || e), 'bad'); $('run').disabled = false; }
 };
 
-// —— 读链复核：fileInfo 逐路径查 size/sha（view 调用，走公共 RPC）——
+// —— 读链复核（优先钱包节点，失败直连公共 RPC）——
 $('verify').onclick = async () => {
-  // fileInfo(address,string) 的 ABI 手工编码：selector + 地址 + 偏移 0x40 + 串长 + 串
-  const hexOfStr = (s) => [...unescape(encodeURIComponent(s))].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
-  const w = (n) => BigInt(n).toString(16).padStart(64, '0');
-  const paths = [...new Set(CALLS.filter((c) => c.op === 'putFile').map((c) => c.path))];
+  const container = $('container').value.trim().toLowerCase();
   let allOk = true;
-  for (const p of paths) {
-    const h = hexOfStr(p);
-    const data = '0x6c609107' + CONTAINER.slice(2).toLowerCase().padStart(64, '0') + w(0x40) + w(h.length / 2) + h.padEnd(Math.ceil(h.length / 64) * 64, '0');
-    try {
-      // 优先走钱包自带节点（已连接），失败再直连公共 RPC
-      let resultHex = null;
-      try { resultHex = await rpc('eth_call', [{ to: CHAIN.registry, data }, 'latest']); } catch (e) {}
-      if (!resultHex) {
-        const j = await (await fetch(CHAIN.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CHAIN.registry, data }, 'latest'] }) })).json();
-        resultHex = j.result;
-      }
-      if (!resultHex) throw new Error('empty');
-      // 返回 (uint size, string contentType, bytes32 sha, uint updatedAt, uint chunkCount)：sha 是第 3 个字
-      const gotSha = '0x' + resultHex.slice(2 + 128, 2 + 192);
-      const want = CALLS.find((c) => c.op === 'putFile' && c.path === p && c.sha256)?.sha256;
-      const ok = want && gotSha.toLowerCase() === want.toLowerCase();
-      log((ok ? '校验通过 ' : '校验不一致 ') + p + ' sha=' + gotSha.slice(0, 18) + '…', ok ? 'ok' : 'bad');
-      if (!ok) allOk = false;
-    } catch (e) { log('校验请求失败 ' + p, 'bad'); allOk = false; }
+  for (const [name] of FILES) {
+    const h = bytesToHex(new TextEncoder().encode(name));
+    const data = '0x6c609107' + container.slice(2).padStart(64, '0') + w(0x40) + w(h.length / 2) + padR(h);
+    let hex = null;
+    try { hex = await rpc('eth_call', [{ to: CHAIN.registry, data }, 'latest']); } catch (e) {}
+    if (!hex) { try { const j = await (await fetch(CHAIN.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CHAIN.registry, data }, 'latest'] }) })).json(); hex = j.result; } catch (e) {} }
+    const got = hex ? '0x' + hex.slice(2 + 128, 2 + 192) : null;
+    const want = CALLS.find((c) => c.op === 'putFile' && c.path === name)?.sha256;
+    const ok = got && want && got.toLowerCase() === want.toLowerCase();
+    log((ok ? '校验通过 ' : '校验不一致 ') + name, ok ? 'ok' : 'bad');
+    if (!ok) allOk = false;
   }
-  log(allOk ? '读链复核全部通过。站点已上链。' : '复核有异常，可用 tapepack inspect 复查。', allOk ? 'ok' : 'warn');
+  log(allOk ? '读链复核全部通过，站点已上链。' : '复核有异常，可用 tapepack inspect 复查。', allOk ? 'ok' : 'warn');
 };
 </script>
 </body></html>`;
 
+export function generateDeployPage(outDir, { container = '', chainKey = 'xlayer', siteName = '' } = {}) {
+  const files = fs.readdirSync(outDir)
+    .filter((n) => !n.startsWith('tpack-') && n !== 'deploy.html')
+    .sort()
+    .map((n) => [n, fs.readFileSync(path.join(outDir, n)).toString('base64')]);
+  if (!files.length) throw new Error(`no outputs in ${outDir}`);
+
+  const chains = {};
+  for (const k of ['xlayer', 'bnb', 'base']) {
+    const c = chainByKey(k);
+    chains[k] = { chainIdHex: '0x' + c.chainId.toString(16), name: c.name, currency: c.currency, rpc: c.rpcs[0], explorer: c.explorer, registry: c.registry };
+  }
+  let html = PAGE
+    .replace('__FILES__', JSON.stringify(files))
+    .replace('__CHAINS__', JSON.stringify(chains))
+    .replace('__CHUNK__', String(CHUNK_MAX))
+    .replace('__SEL__', JSON.stringify({ putFile: SELECTORS.putFile, appendChunk: SELECTORS.appendChunk, setFallback: SELECTORS.setFallback }));
+  html = html.replace(/<title>tapePack 部署<\/title>/, `<title>tapePack 部署${siteName ? ' · ' + siteName : ''}</title>`);
+  html = html.replace('placeholder="0x…（持有该容器的钱包稍后签名）"', `placeholder="0x…（持有该容器的钱包稍后签名）" value="${container}"`);
+  if (siteName) html = html.replace('placeholder="如 1.2.344（仅展示用）"', `value="${siteName}"`);
+
   const out = path.join(outDir, 'deploy.html');
   fs.writeFileSync(out, html);
-  return { out, calls: plan.calls.length, totals: plan.totals };
+  const nChunks = files.reduce((s, [, b64]) => s + Math.max(1, Math.ceil(atob(b64).length / CHUNK_MAX)), 0);
+  return { out, files: files.length, calls: nChunks + 1 }; // +1 setFallback
 }

@@ -75,14 +75,12 @@ if (cmd === 'pack' && a && b) {
     planCalls: d.plan.calls.map((c) => ({ op: c.op, path: c.path })),
   }, null, 2));
 } else if (cmd === 'deploy-page' && a) {
-  const container = arg('--container');
-  if (!container) throw new Error('--container required');
   const r = generateDeployPage(a, {
-    container,
+    container: arg('--container') || '',
     chainKey: arg('--chain') || 'xlayer',
     siteName: arg('--site') || '',
   });
-  console.log(JSON.stringify({ page: r.out, calls: r.calls, totals: r.totals, container }));
+  console.log(JSON.stringify(r));
 } else if (cmd === 'deploy' && a) {
   const container = arg('--container');
   if (!container) throw new Error('--container required');
