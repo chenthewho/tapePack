@@ -1,8 +1,10 @@
-// tapepack CLI（Phase 0 极简版）：pack / estimate / plan
+// tapepack CLI：pack / estimate / plan / inspect / diff
 // 用法：
-//   node cli.mjs pack <siteDir> <outDir>
+//   node cli.mjs pack <siteDir> <outDir> [--preset balanced|fast|max] [--single]
 //   node cli.mjs estimate <dir> [--chain all|bnb,xlayer,base] [--native-usd bnb=600,base=3500]
 //   node cli.mjs plan <outDir> --container 0x...
+//   node cli.mjs inspect <链上名字|容器地址>
+//   node cli.mjs diff <outDir> --site <链上名字|容器地址>
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,6 +12,7 @@ import { pack, readSite } from './pack.mjs';
 import { estimateReport, compareChains } from './estimate.mjs';
 import { buildDeployPlan, planToJson } from './deploy-plan.mjs';
 import { CHAINS } from './chains.mjs';
+import { inspectSite, diffSite } from './chain-read.mjs';
 
 const [cmd, a, b] = process.argv.slice(2);
 const arg = (name) => {
@@ -52,6 +55,23 @@ if (cmd === 'pack' && a && b) {
   const outputs = dirFiles(a);
   const plan = buildDeployPlan(outputs, container, { fallback: '/index.html' });
   console.log(JSON.stringify(planToJson(plan, { outDir: a, container })));
+} else if (cmd === 'inspect' && a) {
+  console.log(JSON.stringify(await inspectSite(a, { fresh: process.argv.includes('--fresh') }), null, 2));
+} else if (cmd === 'diff' && a) {
+  const site = arg('--site');
+  if (!site) throw new Error('--site required');
+  const outputs = dirFiles(a);
+  const d = await diffSite(outputs, site, { fallback: '/index.html' });
+  console.log(JSON.stringify({
+    site: d.site,
+    summary: {
+      same: d.same.length, changed: d.changed.length, added: d.added.length, removed: d.removed.length,
+      updateBytes: d.updateBytes, fullBytes: d.fullBytes,
+      updateGas: d.planGas.gasTotal,
+    },
+    detail: { changed: d.changed, added: d.added, removed: d.removed },
+    planCalls: d.plan.calls.map((c) => ({ op: c.op, path: c.path })),
+  }, null, 2));
 } else {
-  console.log('usage: cli.mjs pack <in> <out> | estimate <in> [--chain all] [--native-usd bnb=600] | plan <out> --container 0x...');
+  console.log('usage: cli.mjs pack|estimate|plan|inspect|diff ...');
 }

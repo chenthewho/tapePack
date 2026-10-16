@@ -1,2 +1,49 @@
 # tapePack
-deWEB 应用压缩工具
+
+DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自解压产物，直接降低上链 Gas——**压缩比 ≈ 省钱比**（实测 ~228 gas/字节，成本与字节数线性）。
+
+- 方案：[PROPOSAL.md](PROPOSAL.md) · Phase 0 验证报告：[PHASE0-REPORT.md](PHASE0-REPORT.md)（GO）
+- 原理：网站逐字节存于 SiteRegistry（24KB 分块合约代码），现有外壳无解码约定 → tapePack 产物 = 极小 loader（原生 `DecompressionStream` 解压）+ gzip 档案（`.tpk`），在**未修改**的 TapeKit 内核/查看器/SW 网关下直接运行。
+- 支持链：BNB Smart Chain / X Layer / Base（同源合约，费用模型按链区分，含 L2 L1 数据费）。
+
+## 快速开始
+
+```bash
+npm install
+npm test                                   # 18/18（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟）
+npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
+npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
+```
+
+CLI（`packages/core/src/cli.mjs`）：
+
+```bash
+node packages/core/src/cli.mjs pack <站点目录> <产物目录> [--preset fast|balanced|max] [--single]
+node packages/core/src/cli.mjs estimate <目录> --chain all          # 三链费用对比（实时 gasPrice + L1 数据费）
+node packages/core/src/cli.mjs inspect <名字|容器地址>               # 盘点链上站点
+node packages/core/src/cli.mjs diff <产物目录> --site <名字|容器>     # 最小增量更新计划
+node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全量部署 calldata（钱包签名用）
+```
+
+## MCP（面向 TapeCode 等 AI 构建器）
+
+```json
+{ "mcpServers": { "tapepack": { "command": "npx", "args": ["-y", "@tapepack/mcp"] } } }
+```
+
+工具：`tapepack_compress`（压缩+报告）、`tapepack_estimate`（三链费用）、`tapepack_inspect`（链上盘点）、`tapepack_diff`（增量计划，含可直接发送的 calldata）。不持有密钥。
+
+## 产物形态
+
+| 模式 | 文件 | 适用 |
+|---|---|---|
+| 双文件（默认） | `index.html`（loader ~7KB）+ `g0.tpk`（gzip 文本组）+ `g1.tpk`（存储组，可选） | 常规 |
+| `--single` | 单个 `index.html`（base64 内嵌档案） | fetch 链路意外时的逃生门 |
+
+更新用 `diff`：以链上文件为粒度做内容寻址比对，只重传变更的组。
+
+## 阶段状态
+
+- **Phase 0**（完成）：真实沙盒 13/13、成本模型主网校准（228.4 gas/字节实测）
+- **Phase 1**（本仓库当前）：优化管线（esbuild bundle/minify、sharp 无损图片、永不变大）、`--single`、分链成本、链上 inspect/diff、MCP Server
+- 待办：真实容器上链 E2E（需持有者钱包）、扩展/SW 网关真机回归（需已上链站点）、Web 在线压缩站、zopfli/字体子集化、loader 压至 3KB

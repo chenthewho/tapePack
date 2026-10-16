@@ -1,0 +1,96 @@
+// @tapepack/mcp —— tapePack 的 MCP Server（stdio）。
+// 面向 AI 构建器（TapeCode 等）：在「生成 → 压缩 → 上链」流水线中调用。
+// 只读链 + 本地文件处理；不持有密钥，部署仅产出计划（签名交给持有者侧）。
+//
+//   npx tapepack-mcp            # stdio
+// 工具：
+//   tapepack_compress  压缩站点目录 → tapePack 产物 + 报告
+//   tapepack_estimate  多链费用估算（BNB / X Layer / Base）
+//   tapepack_inspect   盘点链上站点（名字 / 容器地址 / #ID@编号）
+//   tapepack_diff      本地产物 vs 链上现状 → 最小增量更新计划
+
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import fs from 'node:fs';
+import path from 'node:path';
+// @tapepack/core 的入口带 Node 专属依赖（fs/path），MCP 场景直接具名导入各模块
+import { pack as doPack } from '@tapepack/core/src/pack.mjs';
+import { compareChains } from '@tapepack/core/src/estimate.mjs';
+import { buildDeployPlan } from '@tapepack/core/src/deploy-plan.mjs';
+import { CHAINS } from '@tapepack/core/src/chains.mjs';
+import { inspectSite, diffSite } from '@tapepack/core/src/chain-read.mjs';
+
+const server = new McpServer({ name: 'tapepack', version: '0.1.0' });
+
+const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
+const fail = (e) => ({ content: [{ type: 'text', text: `ERROR: ${String(e && e.message || e)}` }], isError: true });
+
+const safeDir = (d, what = 'dir') => {
+  const abs = path.resolve(String(d));
+  if (!fs.existsSync(abs)) throw new Error(`${what} not found: ${abs}`);
+  return abs;
+};
+
+server.registerTool('tapepack_compress', {
+  title: 'tapePack 压缩',
+  description: '把静态站点目录压缩为 tapePack 产物（loader + .tpk 档案），返回体积/费用报告。preset: fast|balanced|max（默认 balanced；max 含有损图片，需显式 lossyWebp）。',
+  inputSchema: { inputDir: z.string().describe('源站点目录（须含 index.html）'), outDir: z.string().describe('产物输出目录'), preset: z.enum(['fast', 'balanced', 'max']).optional(), single: z.boolean().optional().describe('单文件内嵌模式：只产出一个 index.html'), lossyWebp: z.boolean().optional().describe('允许 png/jpg 转 WebP（有损）') },
+}, async ({ inputDir, outDir, preset, single, lossyWebp }) => {
+  try {
+    const { report } = await doPack(safeDir(inputDir, 'inputDir'), path.resolve(outDir), {
+      preset: preset || 'balanced', single: !!single, lossyImageAsWebp: !!lossyWebp,
+    });
+    return ok(report);
+  } catch (e) { return fail(e); }
+});
+
+server.registerTool('tapepack_estimate', {
+  title: '多链上链费用估算',
+  description: '估算目录（源站点或 tapePack 产物）在 BNB / X Layer / Base 三链的上链费用。gasPrice 与 L2 L1 数据费实时查链；币价可用 nativeUsd 覆盖（默认内置快照）。',
+  inputSchema: { dir: z.string(), chains: z.array(z.enum(['bnb', 'xlayer', 'base'])).optional(), nativeUsd: z.record(z.string(), z.number()).optional() },
+}, async ({ dir, chains, nativeUsd }) => {
+  try {
+    const abs = safeDir(dir);
+    const packed = fs.existsSync(path.join(abs, 'tpack-manifest.json'));
+    const files = packed
+      ? fs.readdirSync(abs).filter((n) => !n.startsWith('tpack-')).map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(abs, n))) }))
+      : readSite(abs);
+    const list = (chains && chains.length ? CHAINS.filter((c) => chains.includes(c.key)) : CHAINS);
+    const callDatas = buildDeployPlan(files, '0x0000000000000000000000000000000000000001').calls.map((c) => c.data);
+    const rows = await compareChains(files, { chains: list, nativeUsd: nativeUsd || {}, callDatas });
+    return ok({ dir: abs, mode: packed ? 'tapepack-output' : 'source-site', inputBytes: files.reduce((s, f) => s + f.bytes.length, 0), chains: rows });
+  } catch (e) { return fail(e); }
+});
+
+server.registerTool('tapepack_inspect', {
+  title: '盘点链上站点',
+  description: '读取 DeWEB 链上站点现状：文件清单、大小、SHA-256、更新时间、当前 gas 估算。site 支持链上名字（如 4246.0 或 1.2.344）、容器地址、处理器合约#ID。',
+  inputSchema: { site: z.string() },
+}, async ({ site }) => {
+  try {
+    const r = await inspectSite(String(site));
+    return ok({ name: r.name, container: r.container, chainId: r.chainId, fallback: r.fallback, fileCount: r.fileCount, bytes: r.bytes, gas: r.gasEstimate.gasTotal, files: r.files });
+  } catch (e) { return fail(e); }
+});
+
+server.registerTool('tapepack_diff', {
+  title: '增量更新计划',
+  description: '对比本地 tapePack 产物与链上站点现状，产出最小上链更新集（putFile/appendChunk/removeFile 调用序列）。plan.calls 里的 data 为可直接发送的 calldata（to = 容器地址）。部署建议：若未做过 fallback，附 setFallback /index.html。',
+  inputSchema: { outDir: z.string(), site: z.string() },
+}, async ({ outDir, site }) => {
+  try {
+    const abs = safeDir(outDir, 'outDir');
+    const outputs = fs.readdirSync(abs).filter((n) => !n.startsWith('tpack-')).map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(abs, n))) }));
+    const d = await diffSite(outputs, String(site), { fallback: '/index.html' });
+    return ok({
+      site: d.site,
+      summary: { same: d.same.length, changed: d.changed.length, added: d.added.length, removed: d.removed.length, updateBytes: d.updateBytes, fullBytes: d.fullBytes, updateGas: d.planGas.gasTotal },
+      detail: { changed: d.changed, added: d.added, removed: d.removed },
+      plan: { calls: d.plan.calls, totals: d.plan.totals },
+    });
+  } catch (e) { return fail(e); }
+});
+
+const transport = new StdioServerTransport();
+await server.connect(transport);
