@@ -27,6 +27,7 @@ const server = http.createServer((req, res) => {
   else for (const [prefix, dir] of Object.entries(SITES)) {
     if (u.pathname.startsWith(prefix)) { file = path.join(root, dir, u.pathname.slice(prefix.length)); break; }
   }
+  if (u.pathname === '/favicon.ico') { res.writeHead(204).end(); return; } // 消掉控制台 404 噪音
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.writeHead(404).end('not found');
     return;
