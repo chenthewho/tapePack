@@ -1,0 +1,191 @@
+<!doctype html>
+<!-- tapePack loader v0（Phase 0 可读版；Phase 1 再做模板压缩）。
+     本文件会上链为 index.html：真实站点全部在 .tpk 档案里，由这里解压渲染。
+     运行环境：tape:// 预览沙盒（CSP 允许 blob:/unsafe-inline）与 SW 网关真域名两种外壳。 -->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>...</title>
+<script>
+(function () {
+  'use strict';
+  var G = __TPK_GROUPS__;
+
+  // —— 极小错误页（双语，风格对齐 TapeKit 生态：无表情符号）——
+  function fail(msg, en) {
+    var d = document.getElementById('tpk-loading');
+    if (d) d.remove();
+    var box = document.createElement('div');
+    box.id = 'tpk-error';
+    box.style.cssText = 'font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#b3261e;padding:32px 16px;max-width:640px;margin:0 auto;word-break:break-all';
+    box.innerHTML = '<p><b>站点解压失败 / Site failed to load</b></p><p>' + msg + '</p>' + (en ? '<p>' + en + '</p>' : '');
+    document.body ? document.body.appendChild(box) : document.documentElement.appendChild(box);
+  }
+
+  var TYPES = {
+    html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css',
+    js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+    json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+    gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon',
+    woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
+    txt: 'text/plain; charset=utf-8', xml: 'application/xml', wasm: 'application/wasm',
+    mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', pdf: 'application/pdf'
+  };
+  function typeOf(p) {
+    var i = p.lastIndexOf('.');
+    return (i < 0 ? '' : TYPES[p.slice(i + 1).toLowerCase()]) || 'application/octet-stream';
+  }
+
+  function gunzip(u8) {
+    if (typeof DecompressionStream !== 'function') {
+      fail('当前浏览器不支持 DecompressionStream，无法打开 tapePack 站点。', 'This browser lacks DecompressionStream support.');
+      throw new Error('no DecompressionStream');
+    }
+    return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+      .then(function (b) { return new Uint8Array(b); });
+  }
+
+  // 解析 .tpk 内层结构：返回 [条目表, data 区起点]。输入按不可信数据处理，越界即抛。
+  function parseTpk(u8) {
+    if (u8.length < 8) throw new Error('tpk too short');
+    var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    if (dv.getUint32(0) !== 0x54504b31) throw new Error('tpk bad magic');
+    if (dv.getUint16(4) !== 1) throw new Error('tpk bad version');
+    var n = dv.getUint16(6), td = new TextDecoder(), o = 8, t = [];
+    if (n === 0 || n > 5000) throw new Error('tpk bad count');
+    for (var i = 0; i < n; i++) {
+      var pl = dv.getUint16(o); o += 2;
+      var p = td.decode(u8.subarray(o, o + pl)); o += pl;
+      var off = dv.getUint32(o), len = dv.getUint32(o + 4); o += 8;
+      if (off > u8.length || len > u8.length - off) throw new Error('tpk out of range');
+      t.push([p, off, len]);
+    }
+    return [t, o];
+  }
+
+  var boot = function () {
+    // 1) 取档案组
+    var files = new Map(); // path -> Blob
+    var td = new TextDecoder();
+    return Promise.all(G.map(function (g) {
+      return fetch(g[0]).then(function (r) {
+        if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
+        return r.arrayBuffer();
+      }).then(function (ab) {
+        var u8 = new Uint8Array(ab);
+        if (u8[0] !== 0x54 || u8[1] !== 0x50 || u8[2] !== 0x4b || u8[3] !== 0x31) throw new Error('not a tpk: ' + g[0]);
+        return (g[1] ? gunzip(u8) : Promise.resolve(u8));
+      }).then(function (inner) {
+        var parsed = parseTpk(inner);
+        parsed[0].forEach(function (e) {
+          files.set(e[0], new Blob([inner.subarray(parsed[1] + e[1], parsed[1] + e[1] + e[2])], { type: typeOf(e[0]) }));
+        });
+      });
+    })).then(function () { return render(files); });
+  };
+
+  // 2) 渲染入口页
+  function render(files) {
+    var route = '';
+    try { route = decodeURIComponent(location.pathname).replace(/^\/+|\/+$/g, ''); } catch (e) {}
+    var entry = 'index.html';
+    var cands = route ? [route, route + '.html', route + '/index.html'] : [];
+    for (var i = 0; i < cands.length; i++) if (files.has(cands[i])) { entry = cands[i]; break; }
+    if (!files.has(entry)) throw new Error('no index.html in bundle');
+
+    return files.get(entry).arrayBuffer().then(function (ab) {
+      var doc = new DOMParser().parseFromString(td.decode(ab), 'text/html');
+      var dir = entry.indexOf('/') < 0 ? '' : entry.slice(0, entry.lastIndexOf('/') + 1);
+      var O = 'https://t.invalid/';
+      function toPath(ref) {
+        try {
+          var u = new URL(String(ref), O + dir);
+          if (u.origin !== 'https://t.invalid') return null;
+          return decodeURIComponent(u.pathname).replace(/^\/+/, '');
+        } catch (e) { return null; }
+      }
+      var url = function (p) { return files.has(p) ? URL.createObjectURL(files.get(p)) : null; };
+
+      // CSS url()/url('') 改写到 blob
+      function cssFix(text) {
+        return String(text).replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, function (m, q, ref) {
+          var p = toPath(ref), u = p && url(p);
+          return u ? 'url("' + u + '")' : m;
+        });
+      }
+
+      // 摘下脚本（DOMParser 产物不执行，需按原顺序重建）
+      var scripts = [];
+      doc.querySelectorAll('script').forEach(function (s) {
+        scripts.push({ type: s.getAttribute('type') || '', src: s.getAttribute('src'), text: s.textContent });
+        s.remove();
+      });
+      doc.querySelectorAll('base').forEach(function (b) { b.remove(); });
+
+      // 资源属性改写
+      function attr(el, name) {
+        var v = el.getAttribute(name);
+        if (v == null || /^(data:|blob:|#|mailto:|javascript:)/i.test(v)) return;
+        var p = toPath(v), u = p && url(p);
+        if (u) el.setAttribute(name, u);
+      }
+      doc.querySelectorAll('[src]').forEach(function (el) { attr(el, 'src'); });
+      doc.querySelectorAll('link[href]').forEach(function (el) { attr(el, 'href'); });
+      doc.querySelectorAll('[poster]').forEach(function (el) { attr(el, 'poster'); });
+      doc.querySelectorAll('object[data]').forEach(function (el) { attr(el, 'data'); });
+      doc.querySelectorAll('[srcset]').forEach(function (el) {
+        el.setAttribute('srcset', el.getAttribute('srcset').split(',').map(function (s) {
+          var parts = s.trim().split(/\s+/, 2), p = toPath(parts[0]), u = p && url(p);
+          return (u || parts[0]) + (parts[1] ? ' ' + parts[1] : '');
+        }).join(', '));
+      });
+      doc.querySelectorAll('style').forEach(function (el) { el.textContent = cssFix(el.textContent); });
+
+      // 换头换身
+      var loading = document.getElementById('tpk-loading');
+      if (loading) loading.remove();
+      var head = document.head;
+      for (var h = doc.head ? doc.head.firstChild : null; h; ) {
+        var nx = h.nextSibling;
+        if (h.tagName === 'TITLE') { h = nx; continue; } // 保留 loader 页已写入的标题
+        head.appendChild(document.adoptNode(h));
+        h = nx;
+      }
+      document.body.parentNode.replaceChild(document.adoptNode(doc.body), document.body);
+
+      // 3) 依原顺序重建脚本：经典脚本串行等待，模块脚本按序追加
+      var chain = Promise.resolve();
+      scripts.forEach(function (s) {
+        chain = chain.then(function () {
+          var el = document.createElement('script');
+          if (s.type) el.type = s.type;
+          var isModule = /module/i.test(s.type);
+          if (s.src) {
+            var p = toPath(s.src), u = p && url(p);
+            el.src = u || s.src;
+            if (isModule) { document.head.appendChild(el); return; }
+            return new Promise(function (res, rej) {
+              el.onload = function () { res(); };
+              el.onerror = function () { rej(new Error('script failed: ' + s.src)); };
+              document.head.appendChild(el);
+            });
+          }
+          el.text = s.text;
+          document.head.appendChild(el); // 经典内联：追加即同步执行；模块内联：异步执行
+        });
+      });
+      return chain;
+    });
+  }
+
+  boot().catch(function (e) {
+    fail(String((e && e.message) || e), 'The compressed site bundle could not be loaded from chain.');
+  });
+})();
+</script>
+</head>
+<body>
+<div id="tpk-loading" style="font:15px/1.7 -apple-system,sans-serif;color:#555;padding:32px 16px">加载中… / Loading…</div>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "@tapepack/core",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "tapePack 压缩内核：.tpk 编解码、打包、成本模型、部署计划",
+  "main": "src/index.mjs",
+  "exports": { ".": "./src/index.mjs" },
+  "dependencies": {
+    "ethers": "^6.13.0"
+  }
+}
