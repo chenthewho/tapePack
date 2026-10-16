@@ -25,8 +25,8 @@ export function estimateGasForFiles(files) {
     calls += c; // putFile(首块) + appendChunk×(c-1) = c 次调用
     return { path: f.path, bytes: f.bytes.length, chunks: c };
   });
-  const codeDeposit = bytes * 200n;
-  const calldata = bytes * 16n + BigInt(files.length * 200); // 数据 + 路径/类型串粗估
+  const codeDeposit = BigInt(bytes) * 200n;
+  const calldata = BigInt(bytes) * 16n + BigInt(files.length * 200); // 数据 + 路径/类型串粗估
   const creates = BigInt(chunks) * 32_000n;
   const callOverhead = BigInt(calls) * 45_000n; // putFile/appendChunk 平均
   const gasTotal = codeDeposit + calldata + creates + callOverhead;

@@ -1,0 +1,36 @@
+// Phase 0 本地外壳模拟服务器：
+//   /sim.html              模拟查看器（沙盒 iframe + hp-need 协议，复用未修改的参考 frame.html）
+//   /viewer/frame.html     TapeKit 参考沙盒渲染页（reference/，勿改）
+//   /site/*                tapePack 产物（真实模式直开用）
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const PORT = Number(process.env.PORT || 8124);
+
+const ROUTES = [
+  ['/sim.html', path.join(root, 'test/shell-sim/sim.html'), 'text/html; charset=utf-8'],
+  ['/viewer/frame.html', path.join(root, 'reference/TapeKit/viewer/frame.html'), 'text/html; charset=utf-8'],
+];
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.tpk': 'application/octet-stream',
+  '.bin': 'application/octet-stream' };
+
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  let file = null;
+  const route = ROUTES.find(([p]) => p === u.pathname);
+  if (route) file = route[1];
+  else if (u.pathname.startsWith('/site/')) file = path.join(root, 'test/out-fixture', u.pathname.slice('/site/'.length));
+  if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    res.writeHead(404).end('not found');
+    return;
+  }
+  const ext = path.extname(file).toLowerCase();
+  res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': 'no-store' });
+  fs.createReadStream(file).pipe(res);
+});
+
+server.listen(PORT, '127.0.0.1', () => console.log(`shell-sim: http://127.0.0.1:${PORT}/sim.html (bare: /site/index.html)`));
