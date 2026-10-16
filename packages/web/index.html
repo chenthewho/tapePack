@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>tapePack · DeWEB 链上前端压缩</title>
+<style>
+:root{--fg:#111;--dim:#666;--line:#e5e5e5;--accent:#2b5bb7;--ok:#0a7a2f;--bad:#b3261e;--bg:#fafafa}
+*{box-sizing:border-box}
+body{font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:var(--bg);color:var(--fg)}
+.wrap{max-width:920px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:26px;margin:0 0 4px}
+.sub{color:var(--dim);margin:0 0 28px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:22px;margin-bottom:18px}
+.drop{border:2px dashed #c8c8c8;border-radius:12px;padding:36px 16px;text-align:center;color:var(--dim);cursor:pointer;transition:.15s}
+.drop.hover{border-color:var(--accent);background:#f0f5ff;color:var(--fg)}
+.drop b{color:var(--fg)}
+button{font:15px/1 inherit;padding:10px 22px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;margin-right:10px}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+label.chk{margin-right:18px;color:var(--dim)}
+select{font:15px/1 inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;margin-top:10px}
+td,th{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;font-size:14px}
+th{color:var(--dim);font-weight:500}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.big{font-size:34px;font-weight:700;letter-spacing:-.5px}
+.good{color:var(--ok)}.bad{color:var(--bad)}.dim{color:var(--dim)}
+#files li{font-size:13px;color:var(--dim);font-family:ui-monospace,Menlo,monospace}
+.bar{height:8px;background:#eee;border-radius:4px;overflow:hidden;margin:8px 0}
+.bar>div{height:100%;background:var(--accent);width:0;transition:.3s}
+a{color:var(--accent)}
+.note{font-size:13px;color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>tapePack</h1>
+<p class="sub">DeWEB 链上前端压缩 —— 全程在你的浏览器里完成，不上传任何文件。压缩比 ≈ 省钱比。</p>
+
+<div class="card">
+  <div id="drop" class="drop"><b>拖入站点 zip</b>（或点击选择；须含根 index.html）<br>
+  <span class="note">zip 内有单一顶层目录也可以</span></div>
+  <input id="zipInput" type="file" accept=".zip" hidden>
+  <div id="picked" style="margin-top:10px"></div>
+  <div style="margin-top:14px">
+    <select id="preset">
+      <option value="balanced">均衡（默认，无损）</option>
+      <option value="fast">快速（无损）</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="single"> 单文件模式（--single，逃生门）</label>
+    <button id="run" class="primary" disabled>压缩</button>
+  </div>
+  <div id="progress" class="dim" style="margin-top:8px"></div>
+</div>
+
+<div id="result" hidden>
+  <div class="card">
+    <table><tr>
+      <td><div class="big" id="rBefore">—</div><div class="dim">原始</div></td>
+      <td><div class="big good" id="rAfter">—</div><div class="dim">上链体积</div></td>
+      <td><div class="big good" id="rSaved">—</div><div class="dim">节省</div></td>
+      <td><div class="big" id="rGas">—</div><div class="dim">gas 节省</div></td>
+    </tr></table>
+    <div class="bar"><div id="bar"></div></div>
+    <div id="stages" class="dim"></div>
+  </div>
+  <div class="card">
+    <b>三链费用</b>（实时 gasPrice；币价可在结果 JSON 修改）
+    <table id="chains"><thead><tr><th>链</th><th>gasPrice</th><th>执行费</th><th>L1 数据费</th><th>合计</th></tr></thead><tbody></tbody></table>
+    <div class="note">BNB / X Layer / Base 均可部署同一产物；X Layer 通常最便宜。</div>
+  </div>
+  <div class="card">
+    <button id="dlZip" class="primary">下载产物 zip</button>
+    <button id="dlIndex">下载 index.html</button>
+    <div class="note" style="margin-top:8px">部署：<code class="mono">tapepack deploy-page &lt;产物目录&gt;</code> 生成钱包签名页，或用 MCP 的 diff 工具增量更新。</div>
+  </div>
+</div>
+
+<div id="files" class="card" hidden><b>文件清单</b><ul></ul></div>
+
+<p class="note">tapePack 产物在未修改的 TapeKit 内核 / 查看器 / SW 网关下直接运行（Phase 0 已验证）。本站静态托管、零后端。</p>
+</div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

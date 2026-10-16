@@ -41,10 +41,12 @@ export const CHAINS = Object.freeze([
 export const chainByKey = (k) => CHAINS.find((c) => c.key === String(k).toLowerCase()) || null;
 export const chainById = (id) => CHAINS.find((c) => c.chainId === Number(id)) || null;
 
-/** 用户覆盖币价：参数 > 环境变量 > 链表兜底快照 */
+/** 用户覆盖币价：参数 > 环境变量 > 链表兜底快照（浏览器无 process，跳过环境变量） */
 export function nativeUsdOf(chain, overrides = {}) {
   if (overrides[chain.key] != null) return Number(overrides[chain.key]);
-  const envKey = `TAPEPACK_${chain.key.toUpperCase()}_USD`;
-  if (process.env && process.env[envKey]) return Number(process.env[envKey]);
+  if (typeof process !== 'undefined' && process.env) {
+    const envKey = `TAPEPACK_${chain.key.toUpperCase()}_USD`;
+    if (process.env[envKey]) return Number(process.env[envKey]);
+  }
   return chain.nativeUsd;
 }

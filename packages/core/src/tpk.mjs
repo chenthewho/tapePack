@@ -13,7 +13,7 @@
 //
 //   解析侧把输入一律当不可信数据：所有偏移与长度越界即抛错，绝不越界读。
 
-import { gzipSync } from 'node:zlib';
+// zlib 仅在 Node 侧使用（动态导入，浏览器打包不引入）；web 端用 CompressionStream。
 
 export const MAGIC = 0x54504b31;          // "TPK1"
 export const VERSION = 1;
@@ -48,8 +48,9 @@ export function encodeTpk(files) {
   return out;
 }
 
-/** 文本组：整条内层结构 gzip（level 9）。Phase 1 起可选 zopfli（同格式，仅流更小）。 */
-export function encodeTpkGzip(files, { level = 9 } = {}) {
+/** 文本组：整条内层结构 gzip（level 9，mtime 固定 0 保证可重现）。异步（Node 动态载入 zlib）。 */
+export async function encodeTpkGzip(files, { level = 9 } = {}) {
+  const { gzipSync } = await import('node:zlib');
   return new Uint8Array(gzipSync(encodeTpk(files), { level, mtime: 0 }));
 }
 

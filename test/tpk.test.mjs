@@ -23,10 +23,10 @@ test('stored: 编解码 roundtrip（含空文件、全字节值、非 ASCII 路�
   }
 });
 
-test('gzip: roundtrip 且显著小于原文', () => {
+test('gzip: roundtrip 且显著小于原文', async () => {
   const src = files();
   const raw = encodeTpk(src);
-  const gz = encodeTpkGzip(src);
+  const gz = await encodeTpkGzip(src);
   assert.ok(gz.length < raw.length / 2, `gzip 应显著缩小: ${gz.length} vs ${raw.length}`);
   const out = extractAll(new Uint8Array(gunzipSync(gz)));
   for (const f of src) assert.deepEqual(Buffer.from(out.get(f.path)), Buffer.from(f.bytes), f.path);

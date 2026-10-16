@@ -1,0 +1,190 @@
+// 浏览器端压缩管线：与 CLI（core/optimize+pack）同一套逻辑——
+//   文件集 → L1 优化（esbuild-wasm + 纯文本压缩）→ 分组装配（assemble.mjs 共用）
+//   → tpk 编码（CompressionStream gzip）→ loader 渲染 → 报告
+// 图片优化在浏览器端 v1 不做（sharp 是原生模块；squoosh 系 wasm 后续接入），进存储组原样保留。
+
+import * as esbuild from 'esbuild-wasm';
+import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
+import { unzipSync, zipSync, strToU8 } from 'fflate';
+import { encodeTpk } from '@tapepack/core/src/tpk.mjs';
+import { splitGroups, renderLoaderHtml } from '@tapepack/core/src/assemble.mjs';
+import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
+import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
+import loaderTemplate from '@tapepack/core/src/loader-template.html?raw';
+
+let esbuildReady = null;
+function esb() {
+  if (!esbuildReady) esbuildReady = esbuild.initialize({ wasmURL: wasmUrl, worker: true }).then(() => esbuild);
+  return esbuildReady;
+}
+
+export async function gzipU8(u8) {
+  const stream = new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** zip → 文件集 */
+export function readZip(buf) {
+  const un = unzipSync(new Uint8Array(buf));
+  const out = [];
+  for (const [p, b] of Object.entries(un)) {
+    const clean = p.replace(/^\/+/, '').replace(/\/$/, '');
+    if (!clean || clean.startsWith('__MACOSX') || clean.includes('/.git/') || clean.split('/').pop().startsWith('.')) continue;
+    let path = clean;
+    // 常见「zip 内有顶层目录」场景：只有一个顶层目录且没有根 index.html 时下钻一层
+    out.push({ path, bytes: b });
+  }
+  return normalizeRoot(out);
+}
+
+/** 若所有文件共享同一顶层目录且其中无根级 index.html，则下钻该目录 */
+function normalizeRoot(files) {
+  if (files.some((f) => /^(index\.html?|tpack-manifest\.json)$/i.test(f.path))) return files;
+  const tops = new Set(files.map((f) => f.path.split('/')[0]));
+  if (tops.size === 1 && [...files[0].path.split('/')].length > 1) {
+    const top = [...tops][0];
+    return files.map((f) => ({ ...f, path: f.path.slice(top.length + 1) }));
+  }
+  return files;
+}
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+async function vfsBundle(entryPath, filesMap) {
+  // 虚拟文件系统插件：让 esbuild-wasm 能打包内存里的模块图
+  const dirOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '');
+  const plugin = {
+    name: 'tpk-vfs',
+    setup(b) {
+      b.onResolve({ filter: /.*/ }, (args) => {
+        if (args.kind === 'entry-point') return { path: args.path, namespace: 'tpk' };
+        if (!/^(\.{1,2}\/)/.test(args.path)) return { path: args.path, namespace: 'tpk-external', external: true };
+        let joined;
+        try { joined = new URL(args.path, 'https://t.invalid/' + dirOf(args.importer)).pathname.replace(/^\/+/, ''); } catch { return null; }
+        const cand = joined.endsWith('.js') || joined.endsWith('.mjs') || joined.endsWith('.json') ? joined : joined + '.js';
+        if (filesMap.has(cand)) return { path: cand, namespace: 'tpk' };
+        if (filesMap.has(cand + 'on')) return { path: cand + 'on', namespace: 'tpk' }; // .js → .json
+        return { path: args.path, namespace: 'tpk-missing', external: true };
+      });
+      b.onLoad({ filter: /.*/, namespace: 'tpk' }, (args) => {
+        const ext = args.path.slice(args.path.lastIndexOf('.') + 1);
+        return { contents: dec.decode(filesMap.get(args.path)), loader: ext === 'json' ? 'json' : 'js' };
+      });
+    },
+  };
+  return esbuild.build({
+    entryPoints: [entryPath], bundle: true, minify: true, write: false, format: 'esm', splitting: false,
+    plugins: [plugin], logLevel: 'silent',
+  });
+}
+
+/**
+ * 浏览器端打包。files: [{path, bytes}]，返回与 CLI pack 相同结构的产物与报告。
+ */
+export async function packWeb(files, { preset = 'balanced', single = false } = {}) {
+  if (!files.some((f) => /^index\.html?$/i.test(f.path))) throw new Error('站点缺少根 index.html');
+  const before = files.reduce((s, f) => s + f.bytes.length, 0);
+  const es = await esb();
+  const map = new Map(files.map((f) => [f.path, f.bytes]));
+  const stages = [];
+
+  // 1) JS：每页模块入口 bundle（失败则退化为整文件 minify），其余 js minify
+  const htmls = [...map.keys()].filter((p) => /\.html?$/i.test(p));
+  const entryRe = /<script\b[^>]*type=["']module["'][^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
+  const entries = new Set();
+  for (const h of htmls) {
+    const dir = h.includes('/') ? h.slice(0, h.lastIndexOf('/') + 1) : '';
+    let m;
+    while ((m = entryRe.exec(dec.decode(map.get(h))))) {
+      if (/^(data:|blob:|https?:)/i.test(m[1])) continue;
+      const p = new URL(m[1], 'https://t.invalid/' + dir).pathname.replace(/^\/+/, '');
+      if (map.has(p)) entries.add(p);
+    }
+  }
+  let jsIn = 0, jsOut = 0;
+  for (const p of entries) {
+    jsIn += map.get(p).length;
+    try {
+      const r = await vfsBundle(p, map);
+      const out = new Uint8Array(r.outputFiles[0].contents);
+      jsOut += out.length; map.set(p, out);
+    } catch {
+      const t = await es.transform(dec.decode(map.get(p)), { minify: true, loader: 'js' });
+      const out = enc.encode(t.code); jsOut += out.length; map.set(p, out);
+    }
+  }
+  for (const [p, b] of map) {
+    if (/\.m?js$/i.test(p) && !entries.has(p)) {
+      jsIn += b.length;
+      const t = await es.transform(dec.decode(b), { minify: true, loader: 'js' });
+      const out = enc.encode(t.code);
+      jsOut += out.length < b.length ? out.length : b.length;
+      if (out.length < b.length) map.set(p, out);
+    }
+  }
+  if (jsIn) stages.push({ stage: 'js', filesIn: entries.size, bytesIn: jsIn, bytesOut: jsOut, saved: jsIn - jsOut });
+
+  // 2) CSS / HTML / JSON / SVG（纯函数压缩，永不变大）
+  for (const [p, b] of map) {
+    const ext = p.slice(p.lastIndexOf('.') + 1).toLowerCase();
+    try {
+      if (ext === 'css') { const t = await es.transform(dec.decode(b), { minify: true, loader: 'css' }); const o = enc.encode(t.code); if (o.length < b.length) map.set(p, o); }
+      else if (ext === 'json') { const o = enc.encode(minifyJson(dec.decode(b))); if (o.length < b.length) map.set(p, o); }
+      else if (ext === 'svg') { const o = enc.encode(minifySvg(dec.decode(b))); if (o.length < b.length) map.set(p, o); }
+      else if (/^html?$/.test(ext)) { const o = enc.encode(minifyHtml(dec.decode(b))); if (o.length < b.length) map.set(p, o); }
+    } catch { /* 保真优先：压不动的保持原样 */ }
+  }
+
+  // 3) 分组 → tpk → loader
+  const optimized = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
+  const { text, stored } = splitGroups(optimized);
+  const outputs = [];
+  const groups = [];
+  const groupBytes = [];
+  if (text.length) {
+    const bytes = await gzipU8(encodeTpk(text));
+    outputs.push({ path: 'g0.tpk', bytes, group: 'text' });
+    groups.push(['g0.tpk', 1]); groupBytes.push(bytes);
+  }
+  if (stored.length) {
+    const bytes = encodeTpk(stored);
+    const name = text.length ? 'g1.tpk' : 'g0.tpk';
+    outputs.push({ path: name, bytes, group: 'stored' });
+    groups.push([name, 0]); groupBytes.push(bytes);
+  }
+  const minify = async (tpl) => {
+    const m = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
+    if (m) { const r = await es.transform(m[1], { minify: true, target: 'es2020' }); tpl = tpl.replace(m[0], '<script>' + r.code + '</script>'); }
+    return minifyHtml(tpl);
+  };
+  const loaderHtml = await renderLoaderHtml(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify });
+  outputs.unshift({ path: 'index.html', bytes: enc.encode(loaderHtml), group: 'loader' });
+
+  const deliverables = single ? outputs.filter((o) => o.group === 'loader') : outputs;
+  const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
+  const naive = estimateGasForFiles(files.map((f) => ({ path: f.path, bytes: f.bytes })));
+  const packed = estimateGasForFiles(deliverables.map((o) => ({ path: o.path, bytes: o.bytes })));
+
+  const report = {
+    tool: 'tapepack-web', version: '0.1.0', preset, single,
+    input: { files: files.length, bytes: before },
+    stages,
+    output: {
+      files: deliverables.length, bytes: after,
+      ratio: +(after / before).toFixed(4), savedPct: Math.round((1 - after / before) * 1000) / 10,
+      filesList: deliverables.map((o) => ({ path: o.path, bytes: o.bytes.length, group: o.group })),
+      loaderBytes: deliverables.find((o) => o.group === 'loader').bytes.length,
+    },
+    gasEstimate: { naive: naive.gasTotal, packed: packed.gasTotal, savedPct: Math.round((1 - Number(packed.gasTotal) / Number(naive.gasTotal)) * 1000) / 10 },
+  };
+  return { outputs: deliverables, report, groups };
+}
+
+/** 产物打成 zip 下载（含报告与清单） */
+export function outputsToZip(outputs, report) {
+  const files = {};
+  for (const o of outputs) files[o.path] = o.bytes;
+  files['tpack-report.json'] = strToU8(JSON.stringify(report, null, 2));
+  return zipSync(files, { level: 6 });
+}

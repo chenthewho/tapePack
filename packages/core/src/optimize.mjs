@@ -7,6 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { transform, build } from 'esbuild';
+import { minifyHtml, minifySvg } from './text-min.mjs';
+
+export { minifyHtml, minifySvg };
 
 export const PRESETS = Object.freeze({
   fast: { jsMinify: true, jsBundle: true, css: true, html: true, json: true, svg: true, image: 'lossless' },
@@ -19,29 +22,6 @@ async function getSharp() {
   if (sharpMod !== null) return sharpMod;
   try { sharpMod = await import('sharp'); } catch { sharpMod = false; }
   return sharpMod;
-}
-
-/** 保守 HTML 压缩：保护 script/style/pre/textarea 内容，去注释、压标签间空白 */
-export function minifyHtml(text) {
-  const keep = [];
-  let out = text.replace(/<(script|style|pre|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (m) => {
-    keep.push(m);
-    return `\u0000${keep.length - 1}\u0000`;
-  });
-  out = out
-    .replace(/<!--(?!\[if)[\s\S]*?-->/g, '')
-    .replace(/>\s+</g, '><')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/\n\s*\n/g, '\n');
-  return out.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[Number(i)]);
-}
-
-/** SVG 压缩：去注释/元数据声明，压标签间空白（路径数据内部空白不动） */
-export function minifySvg(text) {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/>\s+</g, '><')
-    .replace(/\s{2,}/g, ' ');
 }
 
 async function optimizeImage(bytes, ext, imageMode, toWebpQuality) {

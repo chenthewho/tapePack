@@ -73,6 +73,7 @@ async function rpc(url, method, params, fetchImpl) {
   const r = await fetchImpl(url, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
   });
   const j = await r.json();
   if (j.error) throw new Error(`${url} ${method}: ${JSON.stringify(j.error).slice(0, 120)}`);
@@ -138,7 +139,9 @@ function randomHex(n) {
   const b = new Uint8Array(n);
   if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(b);
   else for (let i = 0; i < n; i++) b[i] = (Math.random() * 256) | 0; // 定价探针，非安全场景
-  return '0x' + Buffer.from(b).toString('hex');
+  let h = '';
+  for (const x of b) h += x.toString(16).padStart(2, '0');
+  return '0x' + h;
 }
 
 function encodeBytesArg(hex) {

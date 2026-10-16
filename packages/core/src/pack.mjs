@@ -1,5 +1,6 @@
-// tapePack 打包器：静态站点目录 → 上链产物（loader index.html + .tpk 档案组）+ 报告。
-// 流程：读取 → L1 资产优化（optimize.mjs，永不变大）→ 分组 → gzip/stored → loader 生成。
+// tapePack 打包器（Node 侧）：静态站点目录 → 上链产物（loader + .tpk 档案组）+ 报告。
+// 流程：读取 → L1 资产优化（optimize.mjs，永不变大）→ 分组装配（assemble.mjs，与 web 端共用）。
+// 浏览器端同款流程见 packages/web/src/pipeline.js。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,9 +8,7 @@ import { transform } from 'esbuild';
 import { encodeTpk, encodeTpkGzip } from './tpk.mjs';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
-
-/** gzip 压缩收益明显、进文本组的扩展名；其余进存储组 */
-const TEXT_EXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'xml', 'map', 'webmanifest', 'csv']);
+import { splitGroups, renderLoaderHtml } from './assemble.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
   const out = [];
@@ -55,22 +54,17 @@ export async function pack(siteDir, outDir, opts = {}) {
 
   // —— L1 优化（异步，原地更新）——
   const map = new Map(rawFiles.map((f) => [f.path, f.bytes]));
-  const { stages, notes } = await optimizeSite(map, {
+  const { stages } = await optimizeSite(map, {
     rootDir: siteDir, preset: opts.preset ?? 'balanced', lossyImageAsWebp: !!opts.lossyImageAsWebp,
   });
   const files = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
 
-  const text = [], stored = [];
-  for (const f of files) {
-    const ext = f.path.slice(f.path.lastIndexOf('.') + 1).toLowerCase();
-    (TEXT_EXT.has(ext) ? text : stored).push(f);
-  }
-
+  const { text, stored } = splitGroups(files);
   const outputs = [];
   const groups = [];
   const groupBytes = [];
   if (text.length) {
-    const bytes = encodeTpkGzip(text, { level: opts.gzipLevel ?? 9 });
+    const bytes = await encodeTpkGzip(text, { level: opts.gzipLevel ?? 9 });
     outputs.push({ path: 'g0.tpk', bytes, contentType: 'application/octet-stream', group: 'text' });
     groups.push(['g0.tpk', 1]); groupBytes.push(bytes);
   }
@@ -81,14 +75,25 @@ export async function pack(siteDir, outDir, opts = {}) {
     groups.push([name, 0]); groupBytes.push(bytes);
   }
 
-  const loaderHtml = await renderLoader(files, groups, { ...opts, embed: opts.single ? groupBytes : null });
+  const template = fs.readFileSync(new URL('./loader-template.html', import.meta.url), 'utf8');
+  const minify = opts.minifyLoader === false
+    ? undefined
+    : async (tpl) => {
+        const m = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
+        if (m) {
+          const r = await transform(m[1], { minify: true, target: 'es2020' });
+          tpl = tpl.replace(m[0], '<script>' + r.code + '</script>');
+        }
+        return minifyHtml(tpl).replace(/<!doctype html>/i, '<!doctype html>');
+      };
+  const loaderHtml = await renderLoaderHtml(template, files, groups, { embed: opts.single ? groupBytes : null, minify, title: opts.title });
   outputs.unshift({ path: 'index.html', bytes: new Uint8Array(Buffer.from(loaderHtml, 'utf8')), contentType: 'text/html; charset=utf-8', group: 'loader' });
 
   // single 模式：档案已内嵌进 loader，不再作为独立文件产出（部署只需一个 index.html）
   const deliverables = opts.single ? outputs.filter((o) => o.group === 'loader') : outputs;
   for (const o of deliverables) fs.writeFileSync(path.join(outDir, o.path), o.bytes);
 
-  const report = buildReport(rawFiles, files, deliverables, stages, notes, opts);
+  const report = buildReport(rawFiles, files, deliverables, stages, opts);
   fs.writeFileSync(path.join(outDir, 'tpack-report.json'), JSON.stringify(report, null, 2));
   fs.writeFileSync(path.join(outDir, 'tpack-manifest.json'), JSON.stringify({
     format: 'tapepack/0',
@@ -100,34 +105,7 @@ export async function pack(siteDir, outDir, opts = {}) {
   return { outputs, report };
 }
 
-/** 生成 loader index.html：注入档案组配置与站点标题；默认输出最小化版本 */
-export async function renderLoader(files, groups, opts = {}) {
-  let tpl = fs.readFileSync(new URL('./loader-template.html', import.meta.url), 'utf8');
-  const idx = files.find((f) => /^(index\.html|index\.htm)$/i.test(f.path));
-  const m = idx && new TextDecoder().decode(idx.bytes).match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = opts.title || (m ? m[1].trim().slice(0, 120) : '');
-  tpl = tpl.replace('<title>...</title>', `<title>${title.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</title>`);
-
-  // 内嵌模式（--single）：base64 档案直接进 HTML，无 fetch 依赖
-  let embed = 'null';
-  if (opts.embed && groups.length) {
-    const parts = groups.map(([name, gz], i) => JSON.stringify([name, gz, Buffer.from(opts.embed[i]).toString('base64')]));
-    embed = '[' + parts.join(',') + ']';
-  }
-  tpl = tpl.replace(/__TPK_GROUPS__/g, JSON.stringify(groups.length ? groups : [['g0.tpk', 1]]));
-  tpl = tpl.replace(/__TPK_EMBED__/g, embed);
-
-  if (opts.minifyLoader === false) return tpl;
-  // 最小化：内联脚本过 esbuild，HTML 骨架去过注释/空白
-  const scriptMatch = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
-  if (scriptMatch) {
-    const min = await transform(scriptMatch[1], { minify: true, target: 'es2020' });
-    tpl = tpl.replace(scriptMatch[0], '<script>' + min.code + '</script>');
-  }
-  return minifyHtml(tpl).replace(/<!doctype html>/i, '<!doctype html>');
-}
-
-function buildReport(rawFiles, optimizedFiles, outputs, stages, notes, opts) {
+function buildReport(rawFiles, optimizedFiles, outputs, stages, opts) {
   const before = rawFiles.reduce((s, f) => s + f.bytes.length, 0);
   const afterOpt = optimizedFiles.reduce((s, f) => s + f.bytes.length, 0);
   const after = outputs.reduce((s, o) => s + o.bytes.length, 0);
@@ -139,7 +117,6 @@ function buildReport(rawFiles, optimizedFiles, outputs, stages, notes, opts) {
     input: { files: rawFiles.length, bytes: before },
     afterOptimize: { files: optimizedFiles.length, bytes: afterOpt },
     stages,
-    notes: notes || undefined,
     output: {
       files: outputs.length, bytes: after,
       ratio: +(after / before).toFixed(4),
