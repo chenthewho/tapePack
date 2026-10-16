@@ -35,11 +35,11 @@ const safeDir = (d, what = 'dir') => {
 server.registerTool('tapepack_compress', {
   title: 'tapePack 压缩',
   description: '把静态站点目录压缩为 tapePack 产物（loader + .tpk 档案），返回体积/费用报告。preset: fast|balanced|max（默认 balanced；max 含有损图片，需显式 lossyWebp）。',
-  inputSchema: { inputDir: z.string().describe('源站点目录（须含 index.html）'), outDir: z.string().describe('产物输出目录'), preset: z.enum(['fast', 'balanced', 'max']).optional(), single: z.boolean().optional().describe('单文件内嵌模式：只产出一个 index.html'), lossyWebp: z.boolean().optional().describe('允许 png/jpg 转 WebP（有损）') },
-}, async ({ inputDir, outDir, preset, single, lossyWebp }) => {
+  inputSchema: { inputDir: z.string().describe('源站点目录（须含 index.html）'), outDir: z.string().describe('产物输出目录'), preset: z.enum(['fast', 'balanced', 'max']).optional(), single: z.boolean().optional().describe('单文件内嵌模式：只产出一个 index.html'), lossyWebp: z.boolean().optional().describe('允许 png/jpg 转 WebP（有损）'), prune: z.boolean().optional().describe('剔除未被引用的文件（README、孤儿资源等；默认 true）') },
+}, async ({ inputDir, outDir, preset, single, lossyWebp, prune }) => {
   try {
     const { report } = await doPack(safeDir(inputDir, 'inputDir'), path.resolve(outDir), {
-      preset: preset || 'balanced', single: !!single, lossyImageAsWebp: !!lossyWebp,
+      preset: preset || 'balanced', single: !!single, lossyImageAsWebp: !!lossyWebp, prune: prune !== false,
     });
     return ok(report);
   } catch (e) { return fail(e); }

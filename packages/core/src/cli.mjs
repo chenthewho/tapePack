@@ -35,6 +35,7 @@ if (cmd === 'pack' && a && b) {
     single: process.argv.includes('--single'),
     lossyImageAsWebp: process.argv.includes('--lossy-webp'),
     minifyLoader: !process.argv.includes('--dev-loader'),
+    prune: !process.argv.includes('--no-prune'),
   });
   console.log(JSON.stringify(report, null, 2));
 } else if (cmd === 'estimate' && a) {

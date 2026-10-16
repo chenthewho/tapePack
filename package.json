@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "node --test test/tpk.test.mjs test/deploy-plan.test.mjs test/chains-cost.test.mjs test/mcp.test.mjs",
+    "test": "node --test test/tpk.test.mjs test/deploy-plan.test.mjs test/chains-cost.test.mjs test/mcp.test.mjs test/prune.test.mjs",
     "pack:fixture": "node packages/core/src/cli.mjs pack test/fixture-site test/out-fixture",
     "pack:single": "node packages/core/src/cli.mjs pack test/fixture-site test/out-single --single",
     "sim": "node test/shell-sim/server.mjs"

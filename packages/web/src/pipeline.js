@@ -9,6 +9,7 @@ import { unzipSync, zipSync, strToU8 } from 'fflate';
 import { encodeTpk } from '@tapepack/core/src/tpk.mjs';
 import { splitGroups, renderLoaderHtml } from '@tapepack/core/src/assemble.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
+import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
 import loaderTemplate from '@tapepack/core/src/loader-template.html?raw';
 
@@ -82,10 +83,22 @@ async function vfsBundle(entryPath, filesMap) {
 /**
  * 浏览器端打包。files: [{path, bytes}]，返回与 CLI pack 相同结构的产物与报告。
  */
-export async function packWeb(files, { preset = 'balanced', single = false } = {}) {
+export async function packWeb(files, { preset = 'balanced', single = false, prune = true } = {}) {
   if (!files.some((f) => /^index\.html?$/i.test(f.path))) throw new Error('站点缺少根 index.html');
   const before = files.reduce((s, f) => s + f.bytes.length, 0);
+  const nInput = files.length;
   const es = await esb();
+
+  // —— 引用图剪枝：README、孤儿资源、源码目录等不上链（默认开）——
+  let pruned = [];
+  if (prune) {
+    const r = pruneUnreferenced(files);
+    if (r.kept.some((f) => /^index\.html?$/i.test(f.path))) {
+      files = r.kept;
+      pruned = r.dropped;
+    }
+  }
+
   const map = new Map(files.map((f) => [f.path, f.bytes]));
   const stages = [];
 
@@ -168,7 +181,8 @@ export async function packWeb(files, { preset = 'balanced', single = false } = {
 
   const report = {
     tool: 'tapepack-web', version: '0.1.0', preset, single,
-    input: { files: files.length, bytes: before },
+    input: { files: nInput, bytes: before },
+    pruned: { count: pruned.length, bytes: pruned.reduce((s, d) => s + d.bytes, 0), files: pruned.map((d) => d.path) },
     stages,
     output: {
       files: deliverables.length, bytes: after,

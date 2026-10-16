@@ -9,6 +9,7 @@ import { encodeTpk, encodeTpkGzip } from './tpk.mjs';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
 import { splitGroups, renderLoaderHtml } from './assemble.mjs';
+import { pruneUnreferenced } from './prune.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
   const out = [];
@@ -52,8 +53,19 @@ export async function pack(siteDir, outDir, opts = {}) {
   const rawFiles = readSite(siteDir);
   if (isTapePackOutput(rawFiles)) throw new Error('input looks like a tapePack output already');
 
+  // —— 引用图剪枝（默认开，--no-prune 关闭）：README、孤儿资源、源码目录等不上链 ——
+  let pruned = [];
+  let files0 = rawFiles;
+  if (opts.prune !== false) {
+    const r = pruneUnreferenced(rawFiles);
+    if (r.kept.some((f) => /^(index\.html|index\.htm)$/i.test(f.path))) {
+      files0 = r.kept;
+      pruned = r.dropped;
+    } // 剪完连 index 都没了就放弃剪枝（异常输入防呆）
+  }
+
   // —— L1 优化（异步，原地更新）——
-  const map = new Map(rawFiles.map((f) => [f.path, f.bytes]));
+  const map = new Map(files0.map((f) => [f.path, f.bytes]));
   const { stages } = await optimizeSite(map, {
     rootDir: siteDir, preset: opts.preset ?? 'balanced', lossyImageAsWebp: !!opts.lossyImageAsWebp,
   });
@@ -93,7 +105,7 @@ export async function pack(siteDir, outDir, opts = {}) {
   const deliverables = opts.single ? outputs.filter((o) => o.group === 'loader') : outputs;
   for (const o of deliverables) fs.writeFileSync(path.join(outDir, o.path), o.bytes);
 
-  const report = buildReport(rawFiles, files, deliverables, stages, opts);
+  const report = buildReport(rawFiles, files, deliverables, stages, opts, pruned);
   fs.writeFileSync(path.join(outDir, 'tpack-report.json'), JSON.stringify(report, null, 2));
   fs.writeFileSync(path.join(outDir, 'tpack-manifest.json'), JSON.stringify({
     format: 'tapepack/0',
@@ -105,7 +117,7 @@ export async function pack(siteDir, outDir, opts = {}) {
   return { outputs, report };
 }
 
-function buildReport(rawFiles, optimizedFiles, outputs, stages, opts) {
+function buildReport(rawFiles, optimizedFiles, outputs, stages, opts, pruned = []) {
   const before = rawFiles.reduce((s, f) => s + f.bytes.length, 0);
   const afterOpt = optimizedFiles.reduce((s, f) => s + f.bytes.length, 0);
   const after = outputs.reduce((s, o) => s + o.bytes.length, 0);
@@ -115,6 +127,11 @@ function buildReport(rawFiles, optimizedFiles, outputs, stages, opts) {
     tool: 'tapepack', version: '0.1.0',
     preset: opts.preset ?? 'balanced', single: !!opts.single,
     input: { files: rawFiles.length, bytes: before },
+    pruned: {
+      count: pruned.length,
+      bytes: pruned.reduce((s, d) => s + d.bytes, 0),
+      files: pruned.map((d) => d.path),
+    },
     afterOptimize: { files: optimizedFiles.length, bytes: afterOpt },
     stages,
     output: {

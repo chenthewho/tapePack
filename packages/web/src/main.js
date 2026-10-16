@@ -44,6 +44,7 @@ $('run').onclick = async () => {
     const { outputs, report } = await packWeb(current.files, {
       preset: $('preset').value,
       single: $('single').checked,
+      prune: $('prune').checked,
     });
     current.outputs = outputs; current.report = report;
     // 压缩结果先落定（链上费用查询失败不影响主结果）
@@ -65,7 +66,10 @@ $('run').onclick = async () => {
     $('rSaved').textContent = report.output.savedPct + '%';
     $('rGas').textContent = report.gasEstimate.savedPct + '%';
     $('bar').style.width = (100 - report.output.ratio * 100).toFixed(1) + '%';
-    $('stages').textContent = report.stages.map((s) => `${s.stage}: -${fmt(s.saved || 0)}`).join(' · ') || '（已是很小的站点）';
+    $('stages').textContent = [
+      report.pruned?.count ? `剪枝: -${report.pruned.count} 文件/-${fmt(report.pruned.bytes)}` : null,
+      ...report.stages.map((s) => `${s.stage}: -${fmt(s.saved || 0)}`),
+    ].filter(Boolean).join(' · ') || '（已是很小的站点）';
     const tb = $('chains').querySelector('tbody'); tb.textContent = '';
     for (const c of chainRows) {
       const tr = document.createElement('tr');
