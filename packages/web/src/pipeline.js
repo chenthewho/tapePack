@@ -23,25 +23,25 @@ export async function gzipU8(u8) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** zip → 文件集 */
+/** zip → 文件集（目录条目与 macOS 垃圾跳过；统一顶层目录下钻） */
 export function readZip(buf) {
   const un = unzipSync(new Uint8Array(buf));
   const out = [];
   for (const [p, b] of Object.entries(un)) {
-    const clean = p.replace(/^\/+/, '').replace(/\/$/, '');
-    if (!clean || clean.startsWith('__MACOSX') || clean.includes('/.git/') || clean.split('/').pop().startsWith('.')) continue;
-    let path = clean;
-    // 常见「zip 内有顶层目录」场景：只有一个顶层目录且没有根 index.html 时下钻一层
-    out.push({ path, bytes: b });
+    if (p.endsWith('/')) continue; // 目录条目：不是文件
+    const clean = p.replace(/^\/+/, '');
+    if (!clean || clean.startsWith('__MACOSX')) continue;
+    if (clean.split('/').some((seg) => seg.startsWith('.'))) continue; // 任意一级的点开头（.git/.DS_Store/.preview 等）
+    out.push({ path: clean, bytes: b });
   }
   return normalizeRoot(out);
 }
 
-/** 若所有文件共享同一顶层目录且其中无根级 index.html，则下钻该目录 */
+/** 若没有根级 index.html 且所有文件共享同一个顶层目录，则下钻该目录 */
 function normalizeRoot(files) {
   if (files.some((f) => /^(index\.html?|tpack-manifest\.json)$/i.test(f.path))) return files;
   const tops = new Set(files.map((f) => f.path.split('/')[0]));
-  if (tops.size === 1 && [...files[0].path.split('/')].length > 1) {
+  if (tops.size === 1 && files.every((f) => f.path.includes('/'))) {
     const top = [...tops][0];
     return files.map((f) => ({ ...f, path: f.path.slice(top.length + 1) }));
   }
