@@ -21,6 +21,7 @@ function showPicked(label, files) {
   $('demoBanner').hidden = label !== 'demo';
   $('picked').innerHTML = `<b>${label === 'demo' ? '内置示例站点' : label}</b> · ${files.length} 文件 · ${fmt(files.reduce((s, f) => s + f.bytes.length, 0))}`;
   renderFileList(files);
+  $('files').hidden = false;
   $('run').disabled = false;
 }
 
