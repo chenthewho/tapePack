@@ -130,6 +130,7 @@ $('run').onclick = async () => {
     }
     current.zip = outputsToZip(outputs, report);
     $('result').hidden = false;
+    renderArtifacts(outputs);
     p.textContent = '完成。';
     // 文件清单更新：被剪枝的文件划线显示
     if (report.pruned?.count) renderFileList(current.files, new Set(report.pruned.files));
@@ -141,7 +142,27 @@ $('run').onclick = async () => {
 };
 
 $('dlZip').onclick = () => download('tapepack-out.zip', current.zip);
-$('dlIndex').onclick = () => { const f = current.outputs.find((o) => o.path === 'index.html'); if (f) download('index.html', f.bytes); };
+
+const GROUP_DESC = {
+  loader: '自解压入口（上链为 index.html，原生 API 解压，无需外壳支持）',
+  text: '文本档案：HTML/JS/CSS 等合并后单流 gzip（浏览器原生解压）',
+  stored: '存储档案：图片/字体/wasm 等已压缩资产，原样保存',
+};
+function renderArtifacts(outputs) {
+  const tb = $('artifacts').querySelector('tbody'); tb.textContent = '';
+  for (const o of outputs) {
+    const tr = document.createElement('tr');
+    const name = document.createElement('td'); name.className = 'mono'; name.textContent = o.path;
+    const desc = document.createElement('td'); desc.className = 'note'; desc.textContent = GROUP_DESC[o.group] || o.group;
+    const size = document.createElement('td'); size.className = 'mono'; size.style.textAlign = 'right'; size.textContent = fmt(o.bytes.length);
+    const act = document.createElement('td');
+    const btn = document.createElement('button'); btn.style.fontSize = '13px'; btn.style.padding = '4px 12px'; btn.textContent = '下载';
+    btn.onclick = () => download(o.path, o.bytes);
+    act.append(btn);
+    tr.append(name, desc, size, act);
+    tb.append(tr);
+  }
+}
 function download(name, u8) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([u8], { type: 'application/octet-stream' }));

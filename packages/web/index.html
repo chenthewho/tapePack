@@ -80,8 +80,11 @@ a{color:var(--accent)}
     <div class="note">BNB / X Layer / Base 均可部署同一产物；X Layer 通常最便宜。</div>
   </div>
   <div class="card">
-    <button id="dlZip" class="primary">下载产物 zip</button>
-    <button id="dlIndex">下载 index.html</button>
+    <b>上链产物</b>（逐个文件即上链清单）
+    <table id="artifacts"><thead><tr><th>文件</th><th>说明</th><th style="text-align:right">大小</th><th></th></tr></thead><tbody></tbody></table>
+    <div style="margin-top:10px">
+      <button id="dlZip" class="primary">下载产物 zip</button>
+    </div>
     <div class="note" style="margin-top:8px">部署：<code class="mono">tapepack deploy-page &lt;产物目录&gt;</code> 生成钱包签名页，或用 MCP 的 diff 工具增量更新。</div>
   </div>
 </div>
