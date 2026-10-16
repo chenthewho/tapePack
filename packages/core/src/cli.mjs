@@ -1,14 +1,15 @@
 // tapepack CLI（Phase 0 极简版）：pack / estimate / plan
 // 用法：
 //   node cli.mjs pack <siteDir> <outDir>
-//   node cli.mjs estimate <siteDir>
+//   node cli.mjs estimate <dir> [--chain all|bnb,xlayer,base] [--native-usd bnb=600,base=3500]
 //   node cli.mjs plan <outDir> --container 0x...
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { pack, readSite } from './pack.mjs';
-import { estimateReport } from './estimate.mjs';
+import { estimateReport, compareChains } from './estimate.mjs';
 import { buildDeployPlan, planToJson } from './deploy-plan.mjs';
+import { CHAINS } from './chains.mjs';
 
 const [cmd, a, b] = process.argv.slice(2);
 const arg = (name) => {
@@ -16,20 +17,35 @@ const arg = (name) => {
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
 
+function dirFiles(dir) {
+  return fs.readdirSync(dir).filter((n) => !n.startsWith('tpack-')).map((n) => ({
+    path: n, bytes: new Uint8Array(fs.readFileSync(path.join(dir, n))),
+  }));
+}
+
 if (cmd === 'pack' && a && b) {
   const { report } = pack(a, b);
   console.log(JSON.stringify(report, null, 2));
 } else if (cmd === 'estimate' && a) {
-  const files = readSite(a);
-  console.log(JSON.stringify(estimateReport(files.map((f) => ({ path: f.path, bytes: f.bytes }))), null, 2));
+  const packed = fs.existsSync(path.join(a, 'tpack-manifest.json'));
+  const files = packed ? dirFiles(a) : readSite(a);
+  const chainArg = arg('--chain') || 'all';
+  const keys = chainArg === 'all' ? CHAINS.map((c) => c.key) : chainArg.split(',').map((s) => s.trim());
+  const chains = keys.map((k) => CHAINS.find((c) => c.key === k)).filter(Boolean);
+  if (!chains.length) throw new Error('unknown chain: ' + chainArg);
+  const nativeUsd = {};
+  const usdArg = arg('--native-usd');
+  if (usdArg) for (const kv of usdArg.split(',')) { const [k, v] = kv.split('='); nativeUsd[k.trim()] = Number(v); }
+  // 用真实 calldata 精确计 L2 的 L1 数据费（临时容器地址，仅用于编码）
+  const callDatas = buildDeployPlan(files, '0x0000000000000000000000000000000000000001').calls.map((c) => c.data);
+  const rows = await compareChains(files, { chains, nativeUsd, callDatas });
+  console.log(JSON.stringify({ dir: a, mode: packed ? 'tapepack-output' : 'source-site', inputBytes: files.reduce((s, f) => s + f.bytes.length, 0), chains: rows }, null, 2));
 } else if (cmd === 'plan' && a) {
   const container = arg('--container');
   if (!container) throw new Error('--container required');
-  const outputs = fs.readdirSync(a).filter((n) => !n.startsWith('tpack-')).map((n) => ({
-    path: n, bytes: new Uint8Array(fs.readFileSync(path.join(a, n))),
-  }));
+  const outputs = dirFiles(a);
   const plan = buildDeployPlan(outputs, container, { fallback: '/index.html' });
   console.log(JSON.stringify(planToJson(plan, { outDir: a, container })));
 } else {
-  console.log('usage: cli.mjs pack <in> <out> | estimate <in> | plan <out> --container 0x...');
+  console.log('usage: cli.mjs pack <in> <out> | estimate <in> [--chain all] [--native-usd bnb=600] | plan <out> --container 0x...');
 }
