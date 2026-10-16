@@ -14,6 +14,7 @@ const ROUTES = [
   ['/sim.html', path.join(root, 'test/shell-sim/sim.html'), 'text/html; charset=utf-8'],
   ['/viewer/frame.html', path.join(root, 'reference/TapeKit/viewer/frame.html'), 'text/html; charset=utf-8'],
 ];
+const SITES = { '/site/': 'test/out-fixture', '/site2/': 'test/out-single' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.tpk': 'application/octet-stream',
   '.bin': 'application/octet-stream' };
@@ -23,7 +24,9 @@ const server = http.createServer((req, res) => {
   let file = null;
   const route = ROUTES.find(([p]) => p === u.pathname);
   if (route) file = route[1];
-  else if (u.pathname.startsWith('/site/')) file = path.join(root, 'test/out-fixture', u.pathname.slice('/site/'.length));
+  else for (const [prefix, dir] of Object.entries(SITES)) {
+    if (u.pathname.startsWith(prefix)) { file = path.join(root, dir, u.pathname.slice(prefix.length)); break; }
+  }
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.writeHead(404).end('not found');
     return;
@@ -33,4 +36,4 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 
-server.listen(PORT, '127.0.0.1', () => console.log(`shell-sim: http://127.0.0.1:${PORT}/sim.html (bare: /site/index.html)`));
+server.listen(PORT, '127.0.0.1', () => console.log(`shell-sim: http://127.0.0.1:${PORT}/sim.html (bare: /site/index.html; single: /site2/index.html; sim-single: /sim.html?site=site2)`));

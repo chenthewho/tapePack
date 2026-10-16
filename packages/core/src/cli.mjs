@@ -24,7 +24,13 @@ function dirFiles(dir) {
 }
 
 if (cmd === 'pack' && a && b) {
-  const { report } = pack(a, b);
+  const preset = arg('--preset') || 'balanced';
+  const { report } = await pack(a, b, {
+    preset,
+    single: process.argv.includes('--single'),
+    lossyImageAsWebp: process.argv.includes('--lossy-webp'),
+    minifyLoader: !process.argv.includes('--dev-loader'),
+  });
   console.log(JSON.stringify(report, null, 2));
 } else if (cmd === 'estimate' && a) {
   const packed = fs.existsSync(path.join(a, 'tpack-manifest.json'));

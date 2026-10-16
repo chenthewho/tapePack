@@ -1,0 +1,11 @@
+{
+  "name": "@tapepack/mcp",
+  "version": "0.0.1",
+  "type": "module",
+  "bin": { "tapepack-mcp": "src/server.mjs" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "zod": "^3.23.0",
+    "@tapepack/core": "*"
+  }
+}

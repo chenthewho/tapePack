@@ -19,10 +19,15 @@
 <table id="rows"></table>
 <pre id="raw" style="background:#f6f6f6;padding:10px;font-size:12px;white-space:pre-wrap;max-width:820px"></pre>
 <script type="module">
-const packedPaths = ['index.html', 'g0.tpk', 'g1.tpk'];
+// ?site=site|site2 选择被测产物目录（site=双文件模式，site2=single 内嵌模式）
+const SITE = new URLSearchParams(location.search).get('site') || 'site';
+const manifest = await (await fetch('/' + SITE + '/tpack-manifest.json')).json();
+const packedPaths = manifest.single
+  ? ['index.html']
+  : ['index.html', ...manifest.groups.map((g) => g.path)];
 const files = new Map();
 for (const p of packedPaths) {
-  const r = await fetch('/site/' + p);
+  const r = await fetch('/' + SITE + '/' + p);
   if (!r.ok) throw new Error('fixture 缺文件 ' + p + '（先运行 npm run pack:fixture）');
   files.set(p, new Uint8Array(await r.arrayBuffer()));
 }
