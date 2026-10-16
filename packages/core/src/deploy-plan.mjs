@@ -50,8 +50,8 @@ export function buildDeployPlan(outputs, container, opts = {}) {
 
     calls.push({
       op: 'putFile', to: container, path: f.path,
-      data: coder.encode(['address', 'string', 'string', 'bytes32', 'bytes'],
-        [container, f.path, contentType, sha, hexOf(f.bytes.subarray(0, CHUNK_MAX))]),
+      data: SELECTORS.putFile + coder.encode(['address', 'string', 'string', 'bytes32', 'bytes'],
+        [container, f.path, contentType, sha, hexOf(f.bytes.subarray(0, CHUNK_MAX))]).slice(2),
       sha256: sha,
       gasEstimate: String(60_000n + 216n * BigInt(Math.min(f.bytes.length, CHUNK_MAX))),
     });
@@ -59,7 +59,7 @@ export function buildDeployPlan(outputs, container, opts = {}) {
       const seg = f.bytes.subarray(i * CHUNK_MAX, Math.min((i + 1) * CHUNK_MAX, f.bytes.length));
       calls.push({
         op: 'appendChunk', to: container, path: f.path, expectIndex: i,
-        data: coder.encode(['address', 'string', 'uint256', 'bytes'], [container, f.path, BigInt(i), hexOf(seg)]),
+        data: SELECTORS.appendChunk + coder.encode(['address', 'string', 'uint256', 'bytes'], [container, f.path, BigInt(i), hexOf(seg)]).slice(2),
         gasEstimate: String(40_000n + 216n * BigInt(seg.length)),
       });
     }
@@ -67,14 +67,14 @@ export function buildDeployPlan(outputs, container, opts = {}) {
   if (opts.fallback) {
     calls.push({
       op: 'setFallback', to: container, path: opts.fallback,
-      data: coder.encode(['address', 'string'], [container, opts.fallback]),
+      data: SELECTORS.setFallback + coder.encode(['address', 'string'], [container, opts.fallback]).slice(2),
       gasEstimate: '50000',
     });
   }
   for (const p of opts.remove || []) {
     calls.push({
       op: 'removeFile', to: container, path: p,
-      data: coder.encode(['address', 'string'], [container, p]),
+      data: SELECTORS.removeFile + coder.encode(['address', 'string'], [container, p]).slice(2),
       gasEstimate: '60000',
     });
   }
