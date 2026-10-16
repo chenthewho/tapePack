@@ -20,10 +20,59 @@ function fmt(b) { return b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB' : (b / 
 function showPicked(label, files) {
   $('demoBanner').hidden = label !== 'demo';
   $('picked').innerHTML = `<b>${label === 'demo' ? '内置示例站点' : label}</b> · ${files.length} 文件 · ${fmt(files.reduce((s, f) => s + f.bytes.length, 0))}`;
-  const ul = $('files').querySelector('ul'); ul.textContent = '';
-  $('files').hidden = false;
-  for (const f of files.slice(0, 200)) { const li = document.createElement('li'); li.textContent = `${f.path} (${f.bytes.length}B)`; ul.append(li); }
+  renderFileList(files);
   $('run').disabled = false;
+}
+
+const CATS = [
+  ['媒体', /\.(mp4|webm|mov|mp3|wav|ogg)$/i],
+  ['图片', /\.(png|jpe?g|webp|avif|gif|svg|ico)$/i],
+  ['字体', /\.(woff2?|ttf|otf|eot)$/i],
+  ['WASM/二进制', /\.(wasm|bin|tpk|pen|glsl)$/i],
+  ['脚本', /\.(m?js|cjs)$/i],
+  ['样式', /\.css$/i],
+  ['页面', /\.html?$/i],
+  ['数据/文档', /\.(json|xml|csv|txt|md|map|webmanifest)$/i],
+];
+function categorize(path) {
+  for (const [name, re] of CATS) if (re.test(path)) return name;
+  return '其他';
+}
+const MAX_PER_CAT = 60;
+
+/** 文件清单：按类型分组（组间按总大小降序），组内按文件大小降序；pruned 单独一组划线展示 */
+function renderFileList(files, prunedPaths = new Set()) {
+  const box = $('fileGroups'); box.textContent = '';
+  const groups = new Map();
+  for (const f of files) {
+    const c = categorize(f.path);
+    if (!groups.has(c)) groups.set(c, []);
+    groups.get(c).push(f);
+  }
+  const sorted = [...groups.entries()]
+    .map(([c, list]) => [c, list.sort((a, b) => b.bytes.length - a.bytes.length), list.reduce((s, f) => s + f.bytes.length, 0)])
+    .sort((a, b) => b[2] - a[2]);
+  for (const [cat, list, total] of sorted) {
+    const h = document.createElement('div');
+    h.className = 'cat';
+    h.innerHTML = `${cat}<span class="sub">${list.length} 文件 · ${fmt(total)}</span>`;
+    box.append(h);
+    const ul = document.createElement('ul');
+    for (const f of list.slice(0, MAX_PER_CAT)) {
+      const li = document.createElement('li');
+      if (prunedPaths.has(f.path)) li.className = 'dropped';
+      const name = document.createElement('span'); name.textContent = f.path;
+      const sz = document.createElement('span'); sz.className = 'sz'; sz.textContent = fmt(f.bytes.length);
+      li.append(name, sz);
+      ul.append(li);
+    }
+    if (list.length > MAX_PER_CAT) {
+      const li = document.createElement('li');
+      li.textContent = `…还有 ${list.length - MAX_PER_CAT} 个更小的文件`;
+      ul.append(li);
+    }
+    box.append(ul);
+  }
 }
 
 async function takeZip(file) {
@@ -81,6 +130,8 @@ $('run').onclick = async () => {
     current.zip = outputsToZip(outputs, report);
     $('result').hidden = false;
     p.textContent = '完成。';
+    // 文件清单更新：被剪枝的文件划线显示
+    if (report.pruned?.count) renderFileList(current.files, new Set(report.pruned.files));
     window.__tapepackE2E = { ok: true, report };
   } catch (e) {
     p.textContent = '失败：' + (e && e.message || e);
