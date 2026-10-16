@@ -13,6 +13,8 @@ import { estimateReport, compareChains } from './estimate.mjs';
 import { buildDeployPlan, planToJson } from './deploy-plan.mjs';
 import { CHAINS } from './chains.mjs';
 import { inspectSite, diffSite } from './chain-read.mjs';
+import { generateDeployPage } from './deploy-page.mjs';
+import { deployWithKey } from './deploy-exec.mjs';
 
 const [cmd, a, b] = process.argv.slice(2);
 const arg = (name) => {
@@ -72,6 +74,30 @@ if (cmd === 'pack' && a && b) {
     detail: { changed: d.changed, added: d.added, removed: d.removed },
     planCalls: d.plan.calls.map((c) => ({ op: c.op, path: c.path })),
   }, null, 2));
+} else if (cmd === 'deploy-page' && a) {
+  const container = arg('--container');
+  if (!container) throw new Error('--container required');
+  const r = generateDeployPage(a, {
+    container,
+    chainKey: arg('--chain') || 'xlayer',
+    siteName: arg('--site') || '',
+  });
+  console.log(JSON.stringify({ page: r.out, calls: r.calls, totals: r.totals, container }));
+} else if (cmd === 'deploy' && a) {
+  const container = arg('--container');
+  if (!container) throw new Error('--container required');
+  const keyRef = arg('--key') || 'env:TAPEPACK_PRIVATE_KEY';
+  const privateKey = keyRef.startsWith('env:') ? process.env[keyRef.slice(4)] : keyRef;
+  if (!privateKey) throw new Error(`private key not found (${keyRef})`);
+  const outputs = dirFiles(a);
+  const r = await deployWithKey(outputs, {
+    container,
+    chainKey: arg('--chain') || 'xlayer',
+    privateKey,
+    rpcUrl: arg('--rpc'),
+    onProgress: (x) => console.error(JSON.stringify(x)),
+  });
+  console.log(JSON.stringify(r, null, 2));
 } else {
-  console.log('usage: cli.mjs pack|estimate|plan|inspect|diff ...');
+  console.log('usage: cli.mjs pack|estimate|plan|inspect|diff|deploy-page|deploy ...');
 }
