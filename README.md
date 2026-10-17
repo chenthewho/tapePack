@@ -10,7 +10,7 @@ DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自�
 
 ```bash
 npm install
-npm test                                   # 28/28（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
+npm test                                   # 29/29（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
 npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
 npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
 ```
@@ -37,7 +37,7 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 
 | 模式 | 文件 | 适用 |
 |---|---|---|
-| 双文件（默认） | `index.html`（loader ~7KB）+ `g0.tpk`（gzip 文本组）+ `g1.tpk`（存储组，可选） | 常规 |
+| 双文件（默认） | `index.html`（loader 引导段 ~3KB；渲染段在档案内）+ `g0.tpk`（gzip 文本组）+ `g1.tpk`（存储组，可选） | 常规 |
 | `--single` | 单个 `index.html`（base64 内嵌档案） | fetch 链路意外时的逃生门 |
 
 更新用 `diff`：以链上文件为粒度做内容寻址比对，只重传变更的组。
@@ -46,5 +46,5 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 
 - **Phase 0**（完成）：真实沙盒 13/13、成本模型主网校准（228.4 gas/字节实测）
 - **Phase 1**（本仓库当前）：优化管线（esbuild bundle/minify、sharp 无损图片、永不变大）、`--single`、分链成本、链上 inspect/diff、MCP Server
-- 已完成（Phase 1 后续）：Web 在线压缩站、引用图剪枝、档案分卷 + 大文件分片、分类型基准（[docs/BENCHMARK.md](docs/BENCHMARK.md)）、Web Worker / `import.meta.url` 支持（按需打包）
-- 待办：真实容器上链 E2E（需持有者钱包）、扩展/SW 网关真机回归（需已上链站点）、zopfli/字体子集化、loader 压至 3KB、静态相对 `import` 支持
+- 已完成（Phase 1 后续）：Web 在线压缩站、引用图剪枝、档案分卷 + 大文件分片、分类型基准（[docs/BENCHMARK.md](docs/BENCHMARK.md)）、Web Worker / `import.meta.url` 支持（按需打包）、loader 瘦身（index.html ≤3KB）
+- 待办：真实容器上链 E2E（需持有者钱包）、扩展/SW 网关真机回归（需已上链站点）、zopfli/字体子集化、静态相对 `import` 支持

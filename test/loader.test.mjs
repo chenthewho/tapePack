@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { renderLoaderHtml, usesWorker } from '../packages/core/src/assemble.mjs';
+import { renderLoaderHtml, renderBootJs, usesWorker } from '../packages/core/src/assemble.mjs';
 
 const template = fs.readFileSync(new URL('../packages/core/src/loader-template.html', import.meta.url), 'utf8');
 const enc = new TextEncoder();
@@ -20,16 +20,23 @@ test('usesWorker：识别 new Worker / import.meta.url（含 HTML 内联），�
   assert.equal(usesWorker([{ path: 'notes.txt', bytes: enc.encode('new Worker(') }]), false);
 });
 
-test('loader：无 Worker 站点剥离垫片，有则保留；两种形态均为合法脚本', () => {
-  const plain = renderLoaderHtml(template, site('console.log(1)'), [['g0.tpk', 1]]);
-  const worker = renderLoaderHtml(template, site("new Worker(new URL('./w.js', import.meta.url))"), [['g0.tpk', 1]]);
-  assert.ok(!plain.includes('workerShim') && !plain.includes('TPK_WORKER'));
-  assert.ok(worker.includes('workerShim') && !worker.includes('TPK_WORKER'));
-  assert.ok(worker.length - plain.length > 1000);
-  for (const h of [plain, worker]) assert.doesNotThrow(() => new vm.Script(script(h)));
+test('loader 引导段：不含渲染段，合法脚本，交棒到 .tpk-boot.js', () => {
+  const html = renderLoaderHtml(template, site('1'), [['g0.tpk', 1]]);
+  assert.ok(!html.includes('tpk/boot') && !html.includes('function render'));
+  assert.ok(html.includes('.tpk-boot.js'));
+  assert.doesNotThrow(() => new vm.Script(script(html)));
 });
 
-test('loader：opts.worker 可强制覆盖自动判断', () => {
-  assert.ok(renderLoaderHtml(template, site('1'), [['g0.tpk', 1]], { worker: true }).includes('workerShim'));
-  assert.ok(!renderLoaderHtml(template, site('new Worker("w.js")'), [['g0.tpk', 1]], { worker: false }).includes('workerShim'));
+test('渲染段：无 Worker 站点剥离垫片，有则保留；两种形态均为合法脚本', () => {
+  const plain = renderBootJs(template, site('console.log(1)'));
+  const worker = renderBootJs(template, site("new Worker(new URL('./w.js', import.meta.url))"));
+  assert.ok(!plain.includes('workerShim') && !plain.includes('TPK_WORKER'));
+  assert.ok(worker.includes('workerShim') && !worker.includes('TPK_WORKER'));
+  assert.ok(plain.includes('function render'));
+  for (const js of [plain, worker]) assert.doesNotThrow(() => new vm.Script(js));
+});
+
+test('渲染段：opts.worker 可强制覆盖自动判断', () => {
+  assert.ok(renderBootJs(template, site('1'), { worker: true }).includes('workerShim'));
+  assert.ok(!renderBootJs(template, site('new Worker("w.js")'), { worker: false }).includes('workerShim'));
 });

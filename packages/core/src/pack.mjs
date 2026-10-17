@@ -8,7 +8,7 @@ import { transform } from 'esbuild';
 import { gzipSync } from 'node:zlib';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
-import { renderLoaderHtml, splitBigFiles, buildOutputs } from './assemble.mjs';
+import { renderLoaderHtml, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from './assemble.mjs';
 import { pruneUnreferenced } from './prune.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
@@ -74,6 +74,11 @@ export async function pack(siteDir, outDir, opts = {}) {
   // —— 大文件分片（>7.8MB 拆 .tpkpartN）+ 分组多卷（每卷 ≤ 8.4MB 平台单文件上限）——
   const splitThreshold = opts.splitThreshold ?? 7_800_000;
   const { files: splitFiles, splits } = splitBigFiles(files, splitThreshold);
+  // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
+  const template = fs.readFileSync(new URL('./loader-template.html', import.meta.url), 'utf8');
+  let bootJs = renderBootJs(template, files, { worker: opts.worker });
+  if (opts.minifyLoader !== false) bootJs = (await transform(bootJs, { minify: true, target: 'es2020' })).code;
+  splitFiles.unshift({ path: BOOT_PATH, bytes: new TextEncoder().encode(bootJs) });
   const level = opts.gzipLevel ?? 9;
   const { outputs: groupOutputs, groups } = await buildOutputs(splitFiles, {
     gzip: (u8) => Promise.resolve(new Uint8Array(gzipSync(u8, { level, mtime: 0 }))),
@@ -81,7 +86,6 @@ export async function pack(siteDir, outDir, opts = {}) {
   const outputs = groupOutputs.map((o) => ({ ...o, contentType: 'application/octet-stream' }));
   const groupBytes = outputs.map((o) => o.bytes);
 
-  const template = fs.readFileSync(new URL('./loader-template.html', import.meta.url), 'utf8');
   const minify = opts.minifyLoader === false
     ? undefined
     : async (tpl) => {

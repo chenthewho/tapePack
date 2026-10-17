@@ -13,7 +13,7 @@ import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { pack } from '../packages/core/src/pack.mjs';
 import { extractAll } from '../packages/core/src/tpk.mjs';
-import { MAX_CHAIN_FILE, SPLIT_SUFFIX } from '../packages/core/src/assemble.mjs';
+import { MAX_CHAIN_FILE, SPLIT_SUFFIX, BOOT_PATH } from '../packages/core/src/assemble.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs'];
@@ -64,6 +64,7 @@ for (const name of SITES) {
   walk('', allSrc);
   // 分片重组后比对
   const reassembled = new Map(decoded);
+  checks.bootPresent = reassembled.delete(BOOT_PATH); // loader 渲染段在档案内，不计入站点文件
   for (const split of manifest.splitFiles || []) {
     const parts = [];
     let i = 0;

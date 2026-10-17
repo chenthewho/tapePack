@@ -6,6 +6,8 @@ import { encodeTpk } from './tpk.mjs';
 /** SiteRegistry 单文件硬上限：350 块 × 24,000B = 8.4MB */
 export const MAX_CHAIN_FILE = 350 * 24_000;
 export const SPLIT_SUFFIX = '.tpkpart'; // 大文件分片后缀：<name>.tpkpart0..N
+export const BOOT_PATH = '.tpk-boot.js'; // loader 渲染段在档案内的路径（index.html 只留引导段）
+const BOOT_RE = /<script type="tpk\/boot">\n([\s\S]*?)<\/script>\n?/;
 
 /**
  * 大文件分片：超过阈值的文件拆成若干 <name>.tpkpartN（loader 解压后自动拼回）。
@@ -104,8 +106,7 @@ export function splitGroups(files) {
  * @param {string} template loader-template.html 原文（Node 端 fs 读，web 端 ?raw 导入）
  * @param {object[]} files 站点文件（取 index.html 的 <title>）
  * @param {Array<[string, number]>} groups [[档案名, gzip?], ...]
- * @param {{ embed?: Uint8Array[], minify?: (code: string) => Promise<string>, title?: string, worker?: boolean }} [opts]
- *   worker：强制保留/剥离 Worker 支持；缺省按站点脚本自动判断
+ * @param {{ embed?: Uint8Array[], minify?: (code: string) => Promise<string>, title?: string }} [opts]
  */
 export function renderLoaderHtml(template, files, groups, opts = {}) {
   let tpl = template;
@@ -119,17 +120,27 @@ export function renderLoaderHtml(template, files, groups, opts = {}) {
     const parts = groups.map(([name, gz], i) => JSON.stringify([name, gz, toBase64(opts.embed[i])]));
     embed = '[' + parts.join(',') + ']';
   }
-  // Worker/import.meta 支持按需保留：站点脚本（含 HTML 内联）用到才带，否则剥离省上链字节
-  const needWorker = opts.worker ?? usesWorker(files);
-  tpl = needWorker
-    ? tpl.replace(/\/\*(TPK_WORKER\{|\}TPK_WORKER)\*\//g, '')
-    : tpl.replace(/\/\*TPK_WORKER\{\*\/[\s\S]*?\/\*\}TPK_WORKER\*\//g, '');
+  tpl = tpl.replace(BOOT_RE, ''); // 渲染段不进 index.html，见 renderBootJs
   tpl = tpl.replace(/__TPK_GROUPS__/g, JSON.stringify(groups.length ? groups : [['g0.tpk', 1]]));
   tpl = tpl.replace(/__TPK_EMBED__/g, embed);
 
   if (!opts.minify) return tpl;
   // 最小化：内联脚本过压缩器，HTML 骨架去过注释/空白
   return opts.minify(tpl);
+}
+
+/**
+ * loader 渲染段（.tpk-boot.js）：从模板摘出，按需剥离 Worker 支持。调用方最小化后作为
+ * { path: BOOT_PATH } 文件加入档案（文本组，享受 gzip），再 buildOutputs。
+ * @param {{ worker?: boolean }} [opts] worker：强制保留/剥离；缺省按站点脚本自动判断
+ */
+export function renderBootJs(template, files, opts = {}) {
+  const m = template.match(BOOT_RE);
+  if (!m) throw new Error('loader template missing tpk/boot section');
+  // Worker/import.meta 支持按需保留：站点脚本（含 HTML 内联）用到才带，否则剥离省上链字节
+  return (opts.worker ?? usesWorker(files))
+    ? m[1].replace(/\/\*(TPK_WORKER\{|\}TPK_WORKER)\*\//g, '')
+    : m[1].replace(/\/\*TPK_WORKER\{\*\/[\s\S]*?\/\*\}TPK_WORKER\*\//g, '');
 }
 
 /** 站点脚本是否用到 Worker 或 import.meta.url（loader 需对应垫片） */

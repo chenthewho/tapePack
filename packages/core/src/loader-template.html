@@ -1,6 +1,7 @@
 <!doctype html>
-<!-- tapePack loader v0（Phase 0 可读版；Phase 1 再做模板压缩）。
-     本文件会上链为 index.html：真实站点全部在 .tpk 档案里，由这里解压渲染。
+<!-- tapePack loader（上链为 index.html）：只含极小引导段——取档案、解压、解析 TPK1，
+     然后执行档案内的 .tpk-boot.js（模板下方的渲染段，打包时被移入 gzip 档案）完成渲染。
+     这样渲染逻辑享受 gzip 压缩，index.html 本体压到 ~2KB。
      运行环境：tape:// 预览沙盒（CSP 允许 blob:/unsafe-inline）与 SW 网关真域名两种外壳。 -->
 <html lang="zh">
 <head>
@@ -12,7 +13,6 @@
   'use strict';
   var G = __TPK_GROUPS__;
   var E = __TPK_EMBED__;   // 内嵌模式：[[path, gzipFlag, base64], ...]；null 时走 fetch
-  var td = new TextDecoder();
 
   // —— 极小错误页（双语，风格对齐 TapeKit 生态：无表情符号）——
   function fail(msg, en) {
@@ -23,20 +23,6 @@
     box.style.cssText = 'font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#b3261e;padding:32px 16px;max-width:640px;margin:0 auto;word-break:break-all';
     box.innerHTML = '<p><b>站点解压失败 / Site failed to load</b></p><p>' + msg + '</p>' + (en ? '<p>' + en + '</p>' : '');
     document.body ? document.body.appendChild(box) : document.documentElement.appendChild(box);
-  }
-
-  var TYPES = {
-    html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css',
-    js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
-    json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
-    gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon',
-    woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
-    txt: 'text/plain; charset=utf-8', xml: 'application/xml', wasm: 'application/wasm',
-    mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', pdf: 'application/pdf'
-  };
-  function typeOf(p) {
-    var i = p.lastIndexOf('.');
-    return (i < 0 ? '' : TYPES[p.slice(i + 1).toLowerCase()]) || 'application/octet-stream';
   }
 
   function gunzip(u8) {
@@ -66,6 +52,70 @@
     return [t, o];
   }
 
+  // 取档案组（内嵌模式直接解码 base64，否则经外壳 fetch）→ path -> Blob（无类型，boot 段再定型）
+  var files = new Map();
+  var take = function (u8, gz, name) {
+    // 外层校验：gzip 组是 1f 8b 开头的 gzip 流，stored 组直接就是 TPK1 结构
+    if (gz ? !(u8[0] === 0x1f && u8[1] === 0x8b) : !(u8[0] === 0x54 && u8[1] === 0x50 && u8[2] === 0x4b && u8[3] === 0x31)) {
+      throw new Error('not a tpk: ' + name);
+    }
+    return gz ? gunzip(u8) : Promise.resolve(u8);
+  };
+  var ingest = function (inner) {
+    var parsed = parseTpk(inner);
+    parsed[0].forEach(function (e) {
+      files.set(e[0], new Blob([inner.subarray(parsed[1] + e[1], parsed[1] + e[1] + e[2])]));
+    });
+  };
+  Promise.all(E ? E.map(function (g) {
+    var bin = atob(g[2]), u8 = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return take(u8, g[1], g[0]).then(ingest);
+  }) : G.map(function (g) {
+    return fetch(g[0]).then(function (r) {
+      if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
+      return r.arrayBuffer();
+    }).then(function (ab) {
+      return take(new Uint8Array(ab), g[1], g[0]);
+    }).then(ingest);
+  })).then(function () {
+    // 交棒给档案内的渲染段（blob 脚本：与站点脚本同一 CSP 前提，不引入 eval）
+    var b = files.get('.tpk-boot.js');
+    if (!b) throw new Error('no boot in bundle');
+    files.delete('.tpk-boot.js');
+    window.__tpk = { f: files, fail: fail };
+    var s = document.createElement('script');
+    s.src = URL.createObjectURL(new Blob([b], { type: 'text/javascript' }));
+    s.onerror = function () { fail('boot script blocked'); };
+    document.head.appendChild(s);
+  }).catch(function (e) {
+    fail(String((e && e.message) || e), 'The compressed site bundle could not be loaded from chain.');
+  });
+})();
+</script>
+<script type="tpk/boot">
+// 渲染段：打包时从 loader 模板摘出、最小化，作为 .tpk-boot.js 放进 gzip 档案。
+// 输入 window.__tpk = { f: Map<path, Blob 无类型>, fail }。
+(function (T) {
+  'use strict';
+  var files = T.f, fail = T.fail;
+  delete window.__tpk;
+  var td = new TextDecoder();
+
+  var TYPES = {
+    html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css',
+    js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+    json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+    gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon',
+    woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
+    txt: 'text/plain; charset=utf-8', xml: 'application/xml', wasm: 'application/wasm',
+    mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', pdf: 'application/pdf'
+  };
+  function typeOf(p) {
+    var i = p.lastIndexOf('.');
+    return (i < 0 ? '' : TYPES[p.slice(i + 1).toLowerCase()]) || 'application/octet-stream';
+  }
+
   /*TPK_WORKER{*/
   // Worker 内垫片（toString 后注入 worker 源头部，须自包含）：B=worker 虚拟地址，D=站点根，M=路径→blob
   function workerShim(B, D, M) {
@@ -91,55 +141,19 @@
   }
   /*}TPK_WORKER*/
 
-  var boot = function () {
-    // 1) 取档案组（内嵌模式直接解码 base64，否则经外壳 fetch）
-    var files = new Map(); // path -> Blob
-    var take = function (u8, gz, name) {
-      // 外层校验：gzip 组是 1f 8b 开头的 gzip 流，stored 组直接就是 TPK1 结构
-      if (gz ? !(u8[0] === 0x1f && u8[1] === 0x8b) : !(u8[0] === 0x54 && u8[1] === 0x50 && u8[2] === 0x4b && u8[3] === 0x31)) {
-        throw new Error('not a tpk: ' + name);
-      }
-      return gz ? gunzip(u8) : Promise.resolve(u8);
-    };
-    var ingest = function (inner) {
-      var parsed = parseTpk(inner);
-      parsed[0].forEach(function (e) {
-        files.set(e[0], new Blob([inner.subarray(parsed[1] + e[1], parsed[1] + e[1] + e[2])], { type: typeOf(e[0]) }));
-      });
-    };
-    var jobs;
-    if (E) {
-      jobs = E.map(function (g) {
-        var bin = atob(g[2]), u8 = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-        return take(u8, g[1], g[0]).then(ingest);
-      });
-    } else {
-      jobs = G.map(function (g) {
-        return fetch(g[0]).then(function (r) {
-          if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
-          return r.arrayBuffer();
-        }).then(function (ab) {
-          return take(new Uint8Array(ab), g[1], g[0]);
-        }).then(ingest);
-      });
-    }
-    return Promise.all(jobs).then(function () {
-      // 分片文件重组：>8MB 的文件被打散为 <name>.tpkpartN，这里零拷贝拼回原路径
-      var keys = Array.from(files.keys());
-      for (var ki = 0; ki < keys.length; ki++) {
-        var key = keys[ki];
-        if (!/\.tpkpart0$/.test(key)) continue;
-        var base = key.slice(0, -'.tpkpart0'.length), parts = [], k = 0;
-        while (files.has(base + '.tpkpart' + k)) { parts.push(files.get(base + '.tpkpart' + k)); k++; }
-        files.set(base, new Blob(parts, { type: typeOf(base) }));
-        for (var j = 0; j < k; j++) files.delete(base + '.tpkpart' + j);
-      }
-      return render(files);
-    });
-  };
+  // 定型（Blob.slice 带类型，零拷贝）+ 分片重组：>8MB 的文件被打散为 <name>.tpkpartN，零拷贝拼回原路径
+  files.forEach(function (b, k) { files.set(k, b.slice(0, b.size, typeOf(k))); });
+  var keys = Array.from(files.keys());
+  for (var ki = 0; ki < keys.length; ki++) {
+    var key = keys[ki];
+    if (!/\.tpkpart0$/.test(key)) continue;
+    var base = key.slice(0, -'.tpkpart0'.length), parts = [], k = 0;
+    while (files.has(base + '.tpkpart' + k)) { parts.push(files.get(base + '.tpkpart' + k)); k++; }
+    files.set(base, new Blob(parts, { type: typeOf(base) }));
+    for (var j = 0; j < k; j++) files.delete(base + '.tpkpart' + j);
+  }
 
-  // 2) 渲染入口页
+  // 渲染入口页
   function render(files) {
     var route = '';
     try { route = decodeURIComponent(location.pathname).replace(/^\/+|\/+$/g, ''); } catch (e) {}
@@ -333,10 +347,11 @@
     });
   }
 
-  boot().catch(function (e) {
-    fail(String((e && e.message) || e), 'The compressed site bundle could not be loaded from chain.');
+
+  Promise.resolve().then(function () { return render(files); }).catch(function (e) {
+    fail(String((e && e.message) || e), 'The compressed site bundle could not be rendered.');
   });
-})();
+})(window.__tpk);
 </script>
 </head>
 <body>

@@ -7,7 +7,7 @@ import * as esbuild from 'esbuild-wasm';
 import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
 import { unzipSync, zipSync, strToU8 } from 'fflate';
 import { encodeTpk } from '@tapepack/core/src/tpk.mjs';
-import { renderLoaderHtml, splitBigFiles, buildOutputs } from '@tapepack/core/src/assemble.mjs';
+import { renderLoaderHtml, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from '@tapepack/core/src/assemble.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
@@ -152,6 +152,9 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
   // 3) 大文件分片 + 分组多卷 → loader
   const optimized = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
   const { files: splitFiles, splits } = splitBigFiles(optimized);
+  // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
+  const boot = await es.transform(renderBootJs(loaderTemplate, optimized), { minify: true, target: 'es2020' });
+  splitFiles.unshift({ path: BOOT_PATH, bytes: enc.encode(boot.code) });
   const { outputs: groupOutputs, groups } = await buildOutputs(splitFiles, { gzip: gzipU8 });
   const outputs = groupOutputs;
   const groupBytes = outputs.map((o) => o.bytes);
