@@ -1,0 +1,433 @@
+// 直接上链（浏览器 / Node 共用，无 Node 依赖）：容器发现、上传计划、操作员模式上传。
+// 流程与 TapeCode 一致：主钱包给临时钱包（操作员）充值 → 主钱包 setOperator 授权 →
+// 临时钱包逐笔写文件 → 剩余余额退回主钱包并删除临时钥匙。主钱包只需签 1~2 笔。
+//
+// 读链走自带的 JSON-RPC 客户端（限流重试 + 节点轮换），签名/编码用 ethers。
+// 主钱包是任意 EIP-1193 provider（浏览器扩展 / WalletConnect / 测试桩）。
+
+import { Interface, Wallet, Transaction, sha256, keccak256, toUtf8Bytes, getAddress, parseEther } from 'ethers';
+import { NETWORKS } from '../vendor/tapekit/config.js';
+import { formatName, parseInput } from '../vendor/tapekit/name.js';
+import { chainByKey, L1_FEE_ORACLE } from './chains.mjs';
+import { buildDeployPlan } from './deploy-plan.mjs';
+
+export const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
+export const OPERATOR_TTL = 24 * 3600;      // 与 TapeCode 一致：授权 24 小时
+export const OPERATOR_MARGIN = 2 * 3600;    // 剩余有效期不足 2 小时就重新授权
+// 充值缓冲（用不完的会退回）：TapeCode 在需要额之外多充 0.001 原生币
+const FUND_BUFFER = { xlayer: parseEther('0.001'), bnb: parseEther('0.0002'), base: parseEther('0.00003') };
+const CALL_BATCH = 400;                      // Multicall3 每批调用数（与 TapeCode 相同）
+
+export const INTERFACES = {
+  multicall: new Interface(['function aggregate3((address target,bool allowFailure,bytes callData)[] calls) view returns ((bool success,bytes returnData)[])']),
+  factory: new Interface(['function cpuCount() view returns (uint256)', 'function cpuAt(uint256) view returns (address)']),
+  cpu: new Interface([
+    'function balanceOf(address) view returns (uint256)', 'function ownerOf(uint256) view returns (address)',
+    'function nextId() view returns (uint256)', 'function name() view returns (string)',
+  ]),
+  opener: new Interface(['function accountOf(address circuits, uint256 tokenId) view returns (address)', 'function isOpened(address circuits, uint256 tokenId) view returns (bool)']),
+  binding: new Interface([
+    'function isLive(string name, address container) view returns (bool)', 'function paidUntil(bytes32 nameHash, address container) view returns (uint40)',
+    'function isContainerLive(address container) view returns (bool)', 'function containerPaidUntil(address container) view returns (uint40)',
+  ]),
+  registry: new Interface([
+    'function setOperator(address container, address op, uint256 ttl)',
+    'function canEdit(address container, address who) view returns (bool)',
+    'function operatorOf(address container) view returns (address)', 'function operatorUntil(address container) view returns (uint40)',
+    'function pathCount(address container) view returns (uint256)',
+    'function pathsRange(address container, uint256 from, uint256 n) view returns (string[])',
+    'function fileInfo(address container, string path) view returns (uint32 size, string contentType, bytes32 sha256Hash, uint40 updatedAt, uint256 chunkCount)',
+    'function fallbackPath(address container) view returns (string)',
+  ]),
+  l1: new Interface(['function getL1Fee(bytes) view returns (uint256)']),
+};
+
+const I = INTERFACES;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hex = (n) => '0x' + BigInt(n).toString(16);
+
+// —— JSON-RPC：限流/网络错误重试并轮换节点；合约回滚等确定性错误直接抛 ——
+export function rpcClient(urls, { fetchImpl = (...a) => fetch(...a) } = {}) {
+  let cur = 0;
+  async function call(method, params = []) {
+    let last;
+    for (let attempt = 0; attempt < urls.length * 4; attempt++) {
+      const url = urls[(cur + attempt) % urls.length];
+      try {
+        const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+        const j = await res.json().catch(() => null);
+        if (!j || res.status === 429) throw new Error('http ' + res.status);
+        if (j.error) {
+          const msg = String(j.error.message || '');
+          if (/rate|limit|busy|too many|timeout|unavailable|try again/i.test(msg)) { last = new Error(msg); await sleep(400 * (attempt + 1)); continue; }
+          const e = new Error(msg); e.rpc = j.error; throw e;
+        }
+        cur = (cur + attempt) % urls.length;
+        return j.result;
+      } catch (e) {
+        if (e.rpc) throw e;
+        last = e; await sleep(300 * (attempt + 1));
+      }
+    }
+    throw last || new Error('rpc failed: ' + method);
+  }
+  return { call, urls };
+}
+
+/** 链上下文：地址表来自 TapeKit 内核配置（与查看器/网关同源），读链节点用 TapeKit 的节点表 */
+export function chainContext(key, { rpcUrls, fetchImpl } = {}) {
+  const c = chainByKey(key);
+  if (!c) throw new Error('unknown chain: ' + key);
+  const net = NETWORKS.find((n) => n.chainId === c.chainId);
+  const rpc = rpcClient(rpcUrls || [...net.rpcs], { fetchImpl });
+  return {
+    key: c.key, chainId: c.chainId, name: c.name, currency: c.currency, area: net.area ?? null, explorer: c.explorer,
+    registry: getAddress(net.registries[0]), opener: getAddress(net.opener), factory: getAddress(net.factory), binding: getAddress(net.binding),
+    l1Oracle: c.key === 'base' ? L1_FEE_ORACLE : null, rpc,
+  };
+}
+
+const ethCall = (ctx, to, data) => ctx.rpc.call('eth_call', [{ to, data }, 'latest']);
+async function read(ctx, to, iface, fn, args = []) {
+  return iface.decodeFunctionResult(fn, await ethCall(ctx, to, iface.encodeFunctionData(fn, args)));
+}
+
+/** Multicall3 批量只读调用；失败项为 null */
+export async function multicall(ctx, calls) {
+  const out = new Array(calls.length).fill(null);
+  for (let i = 0; i < calls.length; i += CALL_BATCH) {
+    const batch = calls.slice(i, i + CALL_BATCH);
+    const data = I.multicall.encodeFunctionData('aggregate3', [batch.map((c) => ({ target: c.target, allowFailure: true, callData: c.callData }))]);
+    const [res] = I.multicall.decodeFunctionResult('aggregate3', await ethCall(ctx, MULTICALL3, data));
+    res.forEach(([ok, ret], k) => { if (ok && ret !== '0x') out[i + k] = ret; });
+  }
+  return out;
+}
+const dec = (iface, fn, ret) => { if (ret == null) return null; try { return iface.decodeFunctionResult(fn, ret); } catch { return null; } };
+
+/**
+ * 列出钱包在本链持有的电路容器。处理器合约不支持枚举，做法：
+ * 全部处理器 balanceOf → 有余额的处理器在 1..nextId() 上批量 ownerOf（nextId = 已铸造数量，主网实测为最大编号）。
+ * @param {{ cache?: { get(k): any, set(k, v): void }, onProgress?: (p) => void }} [opts] cache 存处理器地址表（只增不改）
+ * @returns {Promise<Array<{ name, cpuIndex, cpu, cpuName, tokenId, container, opened, live, paidUntil }>>}
+ */
+export async function listContainers(ctx, owner, opts = {}) {
+  owner = getAddress(owner);
+  const prog = opts.onProgress || (() => {});
+  const cacheKey = 'cpus-' + ctx.chainId;
+  const n = Number((await read(ctx, ctx.factory, I.factory, 'cpuCount'))[0]);
+  let cpus = (opts.cache?.get(cacheKey) || []).slice(0, n);
+  if (cpus.length < n) {
+    prog({ phase: 'cpus', done: cpus.length, total: n });
+    const idx = Array.from({ length: n - cpus.length }, (_, k) => cpus.length + k);
+    const res = await multicall(ctx, idx.map((i) => ({ target: ctx.factory, callData: I.factory.encodeFunctionData('cpuAt', [i]) })));
+    cpus = cpus.concat(res.map((r) => (dec(I.factory, 'cpuAt', r)?.[0]) || null));
+    if (cpus.every(Boolean)) opts.cache?.set(cacheKey, cpus);
+  }
+  prog({ phase: 'balances', total: n });
+  const bals = await multicall(ctx, cpus.map((a) => ({ target: a, callData: I.cpu.encodeFunctionData('balanceOf', [owner]) })));
+  const held = cpus.map((cpu, i) => ({ cpu, cpuIndex: i, bal: Number(dec(I.cpu, 'balanceOf', bals[i])?.[0] ?? 0) })).filter((x) => x.cpu && x.bal > 0);
+
+  const tokens = [];
+  for (const h of held) {
+    const max = Number((await read(ctx, h.cpu, I.cpu, 'nextId'))[0]);
+    let found = 0;
+    for (let from = 1; from <= max && found < h.bal; from += CALL_BATCH) {
+      const ids = Array.from({ length: Math.min(CALL_BATCH, max - from + 1) }, (_, k) => from + k);
+      const res = await multicall(ctx, ids.map((id) => ({ target: h.cpu, callData: I.cpu.encodeFunctionData('ownerOf', [id]) })));
+      res.forEach((r, k) => { const o = dec(I.cpu, 'ownerOf', r)?.[0]; if (o && getAddress(o) === owner) { tokens.push({ ...h, tokenId: ids[k] }); found++; } });
+      prog({ phase: 'tokens', cpuIndex: h.cpuIndex, scanned: Math.min(from + CALL_BATCH - 1, max), max, found: tokens.length });
+    }
+  }
+  return describeTokens(ctx, tokens);
+}
+
+/** (处理器, #ID) → 容器、开通状态、公开状态与有效期 */
+async function describeTokens(ctx, tokens) {
+  if (!tokens.length) return [];
+  const accts = await multicall(ctx, tokens.flatMap((t) => [
+    { target: ctx.opener, callData: I.opener.encodeFunctionData('accountOf', [t.cpu, t.tokenId]) },
+    { target: ctx.opener, callData: I.opener.encodeFunctionData('isOpened', [t.cpu, t.tokenId]) },
+    { target: t.cpu, callData: I.cpu.encodeFunctionData('name') },
+  ]));
+  const items = tokens.map((t, i) => ({
+    name: formatName(t.tokenId, t.cpuIndex, 'tape', ctx.area),
+    cpuIndex: t.cpuIndex, cpu: t.cpu, tokenId: t.tokenId,
+    cpuName: String(dec(I.cpu, 'name', accts[3 * i + 2])?.[0] ?? '').slice(0, 40),
+    container: getAddress(dec(I.opener, 'accountOf', accts[3 * i])[0]),
+    opened: !!dec(I.opener, 'isOpened', accts[3 * i + 1])?.[0],
+  }));
+  // 公开状态（kernel.js 同款判定）：按名字绑定或按容器绑定任一有效即公开，有效期取两者较晚
+  const st = await multicall(ctx, items.flatMap((it) => [
+    { target: ctx.binding, callData: I.binding.encodeFunctionData('isLive', [it.name, it.container]) },
+    { target: ctx.binding, callData: I.binding.encodeFunctionData('paidUntil', [keccak256(toUtf8Bytes(it.name)), it.container]) },
+    { target: ctx.binding, callData: I.binding.encodeFunctionData('isContainerLive', [it.container]) },
+    { target: ctx.binding, callData: I.binding.encodeFunctionData('containerPaidUntil', [it.container]) },
+  ]));
+  items.forEach((it, i) => {
+    const v = (k, fn) => dec(I.binding, fn, st[4 * i + k])?.[0];
+    it.live = !!v(0, 'isLive') || !!v(2, 'isContainerLive');
+    const until = [v(1, 'paidUntil'), v(3, 'containerPaidUntil')].map((x) => Number(x ?? 0));
+    it.paidUntil = Math.max(...until) || null;
+  });
+  return items.sort((a, b) => a.cpuIndex - b.cpuIndex || a.tokenId - b.tokenId);
+}
+
+/** 手动输入站点名（1.2.344 / #1@2.344 / 1.2.344.tape）→ 容器信息；名字必须属于本链 */
+export async function resolveContainer(ctx, input) {
+  const p = parseInput(String(input).trim().replace(/^(web\+)?tape:\/\//i, '').split('/')[0]);
+  if (p.kind !== 'name') throw new Error('请输入站点名，如 1.2.344');
+  if ((p.area ?? null) !== ctx.area) throw new Error(`${input} 不属于 ${ctx.name}`);
+  const cpu = (await read(ctx, ctx.factory, I.factory, 'cpuAt', [p.cpu]))[0];
+  const [item] = await describeTokens(ctx, [{ cpu, cpuIndex: Number(p.cpu), tokenId: Number(p.tokenId) }]);
+  const owner = await read(ctx, cpu, I.cpu, 'ownerOf', [p.tokenId]).then((r) => getAddress(r[0]), () => null);
+  return { ...item, holder: owner };
+}
+
+/** 链上现状：路径 → { size, sha, chunks }，以及 fallback */
+export async function siteState(ctx, container) {
+  const n = Number((await read(ctx, ctx.registry, I.registry, 'pathCount', [container]))[0]);
+  const paths = [];
+  for (let from = 0; from < n; from += 200) {
+    paths.push(...(await read(ctx, ctx.registry, I.registry, 'pathsRange', [container, from, Math.min(200, n - from)]))[0]);
+  }
+  const infos = await multicall(ctx, paths.map((p) => ({ target: ctx.registry, callData: I.registry.encodeFunctionData('fileInfo', [container, p]) })));
+  const files = new Map();
+  paths.forEach((p, i) => {
+    const r = dec(I.registry, 'fileInfo', infos[i]);
+    if (r && Number(r.chunkCount) > 0) files.set(p, { size: Number(r.size), sha: r.sha256Hash.toLowerCase(), chunks: Number(r.chunkCount) });
+  });
+  const fallback = (await read(ctx, ctx.registry, I.registry, 'fallbackPath', [container]))[0];
+  return { files, fallback };
+}
+
+export async function gasPriceOf(ctx) {
+  return BigInt(await ctx.rpc.call('eth_gasPrice'));
+}
+
+/**
+ * 上传计划：与链上逐文件比对（大小 + SHA-256 一致即跳过），只传变化的文件；fallback 不同才设。
+ * @param {{ fallback?: string, removeLeftovers?: boolean }} [opts] removeLeftovers：删除链上有、本地没有的文件
+ */
+export async function planUpload(ctx, container, outputs, opts = {}) {
+  const fallback = opts.fallback ?? 'index.html';
+  const state = await siteState(ctx, container);
+  const todo = [], skipped = [];
+  for (const o of outputs) {
+    const r = state.files.get(o.path);
+    if (r && r.size === o.bytes.length && r.sha === sha256(o.bytes).toLowerCase()) skipped.push(o.path);
+    else todo.push(o);
+  }
+  const local = new Set(outputs.map((o) => o.path));
+  const leftovers = [...state.files.keys()].filter((p) => !local.has(p));
+  const plan = buildDeployPlan(todo, container, {
+    registry: ctx.registry,
+    fallback: state.fallback === fallback ? undefined : fallback,
+    remove: opts.removeLeftovers ? leftovers : [],
+  });
+  const gasPrice = await gasPriceOf(ctx);
+  const gas = plan.calls.reduce((s, c) => s + BigInt(c.gasEstimate), 0n);
+  let l1Fee = 0n;
+  if (ctx.l1Oracle && plan.calls.length) {
+    // L1 数据费：按每笔调用数据单独估（Base 的 getL1Fee 对未签名序列化交易计费）
+    const fees = await multicall(ctx, plan.calls.map((c) => ({ target: ctx.l1Oracle, callData: I.l1.encodeFunctionData('getL1Fee', [unsignedFor(ctx, c.data, gasPrice)]) })));
+    l1Fee = fees.reduce((s, r) => s + BigInt(dec(I.l1, 'getL1Fee', r)?.[0] ?? 0n), 0n);
+  }
+  return {
+    container, calls: plan.calls, todo: todo.map((o) => o.path), skipped, leftovers,
+    fallbackChange: state.fallback === fallback ? null : { from: state.fallback, to: fallback },
+    bytes: todo.reduce((s, o) => s + o.bytes.length, 0),
+    gas, gasPrice, l1Fee, costWei: gas * gasPrice + l1Fee,
+    sha: Object.fromEntries(todo.map((o) => [o.path, sha256(o.bytes).toLowerCase()])),
+  };
+}
+
+const unsignedFor = (ctx, data, gasPrice, to = ctx.registry, value = 0n) =>
+  Transaction.from({ type: 0, chainId: ctx.chainId, nonce: 0, to, data, value, gasPrice, gasLimit: 1_000_000 }).unsignedSerialized;
+
+async function l1FeeOf(ctx, tx) {
+  if (!ctx.l1Oracle) return 0n;
+  return (await read(ctx, ctx.l1Oracle, I.l1, 'getL1Fee', [Transaction.from({ ...tx, type: 0, chainId: ctx.chainId, nonce: 0 }).unsignedSerialized]))[0];
+}
+
+async function waitReceipt(ctx, hash, { timeoutMs = 180_000, signal } = {}) {
+  const t0 = Date.now();
+  for (;;) {
+    const r = await ctx.rpc.call('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (r && r.blockNumber) {
+      if (r.status !== '0x1') { const e = new Error('交易回滚：' + hash); e.receipt = r; throw e; }
+      return r;
+    }
+    if (Date.now() - t0 > timeoutMs) throw new Error('等待交易确认超时：' + hash);
+    await sleep(signal?.aborted ? 500 : 1500);
+  }
+}
+
+/** 临时钥匙存取（浏览器传 localStorage 封装；测试传内存表）。按链分开存，退款后删除 */
+export function memoryKeyStore() {
+  const m = new Map();
+  return { load: (chainId) => m.get(chainId) || null, save: (chainId, pk) => m.set(chainId, pk), clear: (chainId) => m.delete(chainId) };
+}
+
+/** 主钱包：确认连在目标链上，必要时请求切链/加链 */
+export async function ensureWalletChain(ctx, eip1193) {
+  const want = hex(ctx.chainId);
+  if ((await eip1193.request({ method: 'eth_chainId' })).toLowerCase() === want) return;
+  try { await eip1193.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: want }] }); }
+  catch (e) {
+    if (e?.code !== 4902 && !/Unrecognized|not been added|unknown chain/i.test(String(e?.message))) throw e;
+    const c = chainByKey(ctx.key);
+    await eip1193.request({ method: 'wallet_addEthereumChain', params: [{ chainId: want, chainName: c.name, nativeCurrency: { name: c.currency, symbol: c.currency, decimals: 18 }, rpcUrls: [ctx.rpc.urls[0]], blockExplorerUrls: [c.explorer] }] });
+  }
+  if ((await eip1193.request({ method: 'eth_chainId' })).toLowerCase() !== want) throw new Error('钱包没有切到 ' + ctx.name);
+}
+
+async function holderSend(ctx, eip1193, holder, tx, signal) {
+  await ensureWalletChain(ctx, eip1193);
+  const hash = await eip1193.request({ method: 'eth_sendTransaction', params: [{ from: holder, to: tx.to, value: hex(tx.value || 0n), data: tx.data || '0x', ...(tx.gas ? { gas: hex(tx.gas) } : {}) }] });
+  await waitReceipt(ctx, hash, { signal });
+  return hash;
+}
+
+/**
+ * 操作员模式上传（TapeCode 同款）。
+ * @param {object} p
+ * @param {object} p.ctx chainContext
+ * @param {{ request(args): Promise<any> }} p.wallet 主钱包 EIP-1193
+ * @param {string} p.holder 主钱包地址（容器持有人）
+ * @param {object} p.plan planUpload 结果
+ * @param {{ load, save, clear }} p.keys 临时钥匙存取
+ * @param {(e: object) => void} [p.onEvent] 进度事件：operator:fund / funded / authorise / authorised / tx / file / refund / done
+ * @param {AbortSignal} [p.signal] 取消：当前这笔确认后停止，并照常退款
+ */
+export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEvent = () => {}, signal }) {
+  holder = getAddress(holder);
+  const container = plan.container;
+  const canEditHolder = (await read(ctx, ctx.registry, I.registry, 'canEdit', [container, holder]))[0];
+  if (!canEditHolder) throw new Error('当前钱包不是该容器的持有人，无法上传');
+
+  // 1) 临时钱包：沿用本链未清理的钥匙（上次中断的余额可继续用），否则新建并先存下（关页面也能找回余额）
+  let pk = keys.load(ctx.chainId);
+  if (!pk) { pk = Wallet.createRandom().privateKey; keys.save(ctx.chainId, pk); }
+  const op = new Wallet(pk);
+  const gasPrice = await gasPriceOf(ctx);
+  const result = { operator: op.address, txs: [], funded: 0n, refunded: 0n, uploaded: [] };
+
+  try {
+    // 2) 充值：需要额 = 计划费用 ×1.3 + 退款手续费；不足才充，额外多充一点缓冲
+    const refundCost = 21_000n * gasPrice + 2n * (await l1FeeOf(ctx, { to: holder, value: 1n, gasPrice, gasLimit: 21_000 }));
+    const need = (plan.costWei * 13n) / 10n + refundCost;
+    const bal = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
+    if (bal < need) {
+      const amount = need - bal + (FUND_BUFFER[ctx.key] || 0n);
+      onEvent({ t: 'operator:fund', address: op.address, amount });
+      const h = await holderSend(ctx, wallet, holder, { to: op.address, value: amount, gas: 21_000n }, signal);
+      result.funded += amount; result.txs.push(h);
+      onEvent({ t: 'operator:funded', hash: h });
+    }
+
+    // 3) 授权：操作员已可编辑且剩余有效期 > 2 小时就不再签
+    const [can, until] = await Promise.all([
+      read(ctx, ctx.registry, I.registry, 'canEdit', [container, op.address]).then((r) => r[0]),
+      read(ctx, ctx.registry, I.registry, 'operatorUntil', [container]).then((r) => Number(r[0])),
+    ]);
+    if (!(can && until - Date.now() / 1000 > OPERATOR_MARGIN)) {
+      onEvent({ t: 'operator:authorise', address: op.address, ttl: OPERATOR_TTL });
+      const data = I.registry.encodeFunctionData('setOperator', [container, op.address, OPERATOR_TTL]);
+      const h = await holderSend(ctx, wallet, holder, { to: ctx.registry, data }, signal);
+      result.txs.push(h);
+      // 部分节点读到新状态有延迟：确认授权生效再开始写（避免写入回滚白花 gas）
+      for (let i = 0; i < 20 && !(await read(ctx, ctx.registry, I.registry, 'canEdit', [container, op.address]))[0]; i++) await sleep(1000);
+      onEvent({ t: 'operator:authorised', hash: h });
+    }
+
+    // 4) 临时钱包逐笔写入（顺序发送：appendChunk 依赖 expectIndex 顺序）
+    let nonce = Number(BigInt(await ctx.rpc.call('eth_getTransactionCount', [op.address, 'pending'])));
+    const total = plan.calls.length;
+    for (let i = 0; i < total; i++) {
+      if (signal?.aborted) { onEvent({ t: 'cancelled', done: i, total }); break; }
+      const c = plan.calls[i];
+      const est = BigInt(await ctx.rpc.call('eth_estimateGas', [{ from: op.address, to: ctx.registry, data: c.data }]));
+      const gasLimit = (est * 12n) / 10n;
+      const fee = gasLimit * gasPrice + (await l1FeeOf(ctx, { to: ctx.registry, data: c.data, gasPrice, gasLimit }));
+      const balNow = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
+      if (balNow < fee + refundCost) {
+        // 实际 gas 高于计划：请主钱包补一次（与充值同样的确认）
+        const amount = fee + refundCost - balNow + (FUND_BUFFER[ctx.key] || 0n);
+        onEvent({ t: 'operator:fund', address: op.address, amount, topUp: true });
+        const h = await holderSend(ctx, wallet, holder, { to: op.address, value: amount, gas: 21_000n }, signal);
+        result.funded += amount; result.txs.push(h);
+        onEvent({ t: 'operator:funded', hash: h });
+      }
+      const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: ctx.registry, data: c.data, value: 0n, gasPrice, gasLimit });
+      const hash = Transaction.from(raw).hash;
+      try { await ctx.rpc.call('eth_sendRawTransaction', [raw]); }
+      catch (e) { if (!/already known|known transaction|nonce too low|already imported/i.test(String(e.message))) throw e; }
+      onEvent({ t: 'tx', i: i + 1, total, op: c.op, path: c.path, hash });
+      await waitReceipt(ctx, hash, { signal });
+      nonce++; result.txs.push(hash);
+      // 一个文件的最后一块写完 = 该文件完成（进度按文件计，与 TapeCode「上传中 2/3」一致）
+      const next = plan.calls[i + 1];
+      if ((c.op === 'putFile' || c.op === 'appendChunk') && !(next && next.op === 'appendChunk' && next.path === c.path)) {
+        result.uploaded.push(c.path);
+        onEvent({ t: 'file', done: result.uploaded.length, total: plan.todo.length, path: c.path });
+      }
+    }
+  } finally {
+    // 5) 退款：余额 − (21000×gasPrice + 2×L1 费) 转回主钱包；不够付手续费就直接删钥匙（TapeCode 同款）
+    try {
+      const r = await refundOperator({ ctx, keys, to: holder, onEvent });
+      result.refunded = r.refunded;
+    } catch (e) { onEvent({ t: 'refund:failed', error: String(e.message || e) }); }
+  }
+
+  // 6) 读链复核：已上传文件的 SHA-256 与本地一致
+  const infos = await multicall(ctx, result.uploaded.map((p) => ({ target: ctx.registry, callData: I.registry.encodeFunctionData('fileInfo', [container, p]) })));
+  result.verified = result.uploaded.map((p, i) => ({ path: p, ok: (dec(I.registry, 'fileInfo', infos[i])?.sha256Hash || '').toLowerCase() === plan.sha[p] }));
+  result.spent = result.funded - result.refunded;
+  onEvent({ t: 'done', ...result });
+  return result;
+}
+
+/** 把临时钱包余额退回主钱包并删除钥匙；也用于找回上次中断留下的余额 */
+export async function refundOperator({ ctx, keys, to, onEvent = () => {} }) {
+  const pk = keys.load(ctx.chainId);
+  if (!pk) return { refunded: 0n, cleared: true };
+  const op = new Wallet(pk);
+  const gasPrice = await gasPriceOf(ctx);
+  const bal = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
+  const l1 = await l1FeeOf(ctx, { to, value: bal, gasPrice, gasLimit: 21_000 });
+  const cost = 21_000n * gasPrice + 2n * l1;
+  if (bal <= cost) { keys.clear(ctx.chainId); return { refunded: 0n, cleared: true }; }
+  const nonce = Number(BigInt(await ctx.rpc.call('eth_getTransactionCount', [op.address, 'pending'])));
+  const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: getAddress(to), value: bal - cost, gasPrice, gasLimit: 21_000n });
+  const hash = Transaction.from(raw).hash;
+  try { await ctx.rpc.call('eth_sendRawTransaction', [raw]); }
+  catch (e) { if (!/already known|known transaction/i.test(String(e.message))) throw e; }
+  onEvent({ t: 'refund', amount: bal - cost, hash });
+  await waitReceipt(ctx, hash);
+  keys.clear(ctx.chainId);
+  return { refunded: bal - cost, hash, cleared: true };
+}
+
+/** 临时钱包现状（找回余额用） */
+export async function operatorStatus(ctx, keys) {
+  const pk = keys.load(ctx.chainId);
+  if (!pk) return null;
+  const op = new Wallet(pk);
+  return { address: op.address, balance: BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest'])) };
+}
+
+/** 撤销操作员授权（持有人签）：setOperator(容器, 0, 0) */
+export async function revokeOperator({ ctx, wallet, holder, container }) {
+  const data = I.registry.encodeFunctionData('setOperator', [container, '0x0000000000000000000000000000000000000000', 0]);
+  return holderSend(ctx, wallet, getAddress(holder), { to: ctx.registry, data });
+}
+
+export async function operatorOf(ctx, container) {
+  const [op, until] = await Promise.all([
+    read(ctx, ctx.registry, I.registry, 'operatorOf', [container]).then((r) => getAddress(r[0])),
+    read(ctx, ctx.registry, I.registry, 'operatorUntil', [container]).then((r) => Number(r[0])),
+  ]);
+  return { operator: op, until };
+}

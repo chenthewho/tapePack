@@ -8,8 +8,7 @@
 //   removeFile(address container, string path)
 //   setFallback(address container, string fallbackPath)
 
-import { createHash } from 'node:crypto';
-import { id as keccakId, AbiCoder } from 'ethers';
+import { id as keccakId, AbiCoder, sha256, hexlify } from 'ethers'; // 无 Node 依赖：web 端直接上链共用
 import { chunksFor, CHUNK_MAX, MAX_FILE_BYTES } from './estimate.mjs';
 
 export const REGISTRY_ABI = [
@@ -26,7 +25,7 @@ export const SELECTORS = Object.freeze({
   setFallback: keccakId('setFallback(address,string)').slice(0, 10),
 });
 
-const sha256Hex = (u8) => '0x' + createHash('sha256').update(u8).digest('hex');
+const sha256Hex = (u8) => sha256(u8);
 
 /**
  * 生成部署计划。
@@ -54,14 +53,15 @@ export function buildDeployPlan(outputs, container, opts = {}) {
       data: SELECTORS.putFile + coder.encode(['address', 'string', 'string', 'bytes32', 'bytes'],
         [container, f.path, contentType, sha, hexOf(f.bytes.subarray(0, CHUNK_MAX))]).slice(2),
       sha256: sha,
-      gasEstimate: String(60_000n + 216n * BigInt(Math.min(f.bytes.length, CHUNK_MAX))),
+      // 主网实测校准（X Layer）：379B→234k、2965B→806k、3216B→861k ≈ 155k + 220/B（含块合约创建与代码存储）
+      gasEstimate: String(155_000n + 220n * BigInt(Math.min(f.bytes.length, CHUNK_MAX))),
     });
     for (let i = 1; i < chunks; i++) {
       const seg = f.bytes.subarray(i * CHUNK_MAX, Math.min((i + 1) * CHUNK_MAX, f.bytes.length));
       calls.push({
         op: 'appendChunk', to: opts.registry ?? null, path: f.path, expectIndex: i,
         data: SELECTORS.appendChunk + coder.encode(['address', 'string', 'uint256', 'bytes'], [container, f.path, BigInt(i), hexOf(seg)]).slice(2),
-        gasEstimate: String(40_000n + 216n * BigInt(seg.length)),
+        gasEstimate: String(120_000n + 220n * BigInt(seg.length)),
       });
     }
   }
@@ -69,7 +69,7 @@ export function buildDeployPlan(outputs, container, opts = {}) {
     calls.push({
       op: 'setFallback', to: opts.registry ?? null, path: opts.fallback,
       data: SELECTORS.setFallback + coder.encode(['address', 'string'], [container, opts.fallback]).slice(2),
-      gasEstimate: '50000',
+      gasEstimate: '100000', // 实测首次设置 96k
     });
   }
   for (const p of opts.remove || []) {
@@ -95,7 +95,7 @@ function guessType(p) {
   return (i < 0 ? '' : TYPES[p.slice(i).toLowerCase()]) || 'application/octet-stream';
 }
 function hexOf(u8) {
-  return '0x' + Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('hex');
+  return hexlify(u8); // ethers：浏览器 / Node 通用
 }
 
 /** 计划 JSON 的规范序列化（给 MCP / web 复用） */

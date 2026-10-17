@@ -10,7 +10,7 @@ DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自�
 
 ```bash
 npm install
-npm test                                   # 31/31（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
+npm test                                   # 34/34（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
 npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
 npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
 ```
@@ -24,6 +24,10 @@ node packages/core/src/cli.mjs inspect <名字|容器地址>               # 盘
 node packages/core/src/cli.mjs diff <产物目录> --site <名字|容器>     # 最小增量更新计划
 node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全量部署 calldata（钱包签名用）
 ```
+
+## 网页版：压缩 + 直接上链
+
+`packages/web`（纯静态，浏览器内完成）：拖入站点 zip → 压缩 → 「上传到链上」：选链、连接钱包（扩展 / WalletConnect 扫码）、自动列出你的电路容器、只传变化的文件。上链采用与 TapeCode 相同的操作员模式，主钱包只需确认两笔。详见 [docs/UPLOAD.md](docs/UPLOAD.md)。
 
 ## MCP（面向 TapeCode 等 AI 构建器）
 

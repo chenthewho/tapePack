@@ -1,4 +1,5 @@
 import { readZip, packWeb, outputsToZip } from './pipeline.js';
+import { mountUpload, setProject } from './upload.js';
 import { compareChains } from '@tapepack/core/src/estimate.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -129,6 +130,8 @@ $('run').onclick = async () => {
       tb.append(tr);
     }
     current.zip = outputsToZip(outputs, report);
+    // 上链文件 = 交付物（single 模式只有入口 html，档案已内嵌）
+    setProject({ name: current.name || 'site', outputs: report.single ? outputs.filter((o) => o.group === 'loader') : outputs });
     $('result').hidden = false;
     renderArtifacts(outputs);
     p.textContent = '完成。';
@@ -202,3 +205,5 @@ if (new URLSearchParams(location.search).get('e2e')) {
   try { await loadDemo(); $('run').click(); }
   catch (e) { window.__tapepackE2E = { ok: false, error: String(e.message || e) }; }
 }
+
+mountUpload();

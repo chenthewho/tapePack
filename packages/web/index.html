@@ -35,6 +35,28 @@ th{color:var(--dim);font-weight:500}
 .bar>div{height:100%;background:var(--accent);width:0;transition:.3s}
 a{color:var(--accent)}
 .note{font-size:13px;color:var(--dim)}
+/* 上传到链上（流程与 TapeCode 一致） */
+#up .head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.seg{display:inline-flex;background:#f1f1f1;border-radius:10px;padding:3px}
+.seg button{margin:0;border:0;background:transparent;padding:6px 14px;font-size:14px;border-radius:8px;color:var(--dim)}
+.seg button.on{background:#fff;color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.step{display:flex;gap:14px;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+.step .ck{flex:none;width:24px;height:24px;border-radius:50%;border:2px solid #d0d0d0;margin-top:2px;position:relative}
+.step.done .ck{background:var(--ok);border-color:var(--ok)}
+.step.done .ck::after{content:"";position:absolute;left:7px;top:3px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.step .body{flex:1;min-width:0}
+.step .t{font-weight:600;margin-bottom:8px}
+.step select,.step input[type=text]{width:100%;max-width:440px}
+.step input[type=text]{font:14px/1 inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line)}
+#wList button,#wOff>button{margin:0 8px 8px 0;font-size:14px;padding:8px 14px}
+#wcBox img{width:200px;height:200px;display:block;margin:8px 0;background:#f4f4f4;border-radius:8px}
+button.link{border:0;background:none;color:var(--dim);padding:4px 6px;font-size:13px;margin:0}
+#upGo{width:100%;padding:14px;font-size:16px;border-radius:10px;margin:4px 0 0}
+#upRun{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:4px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #cfd8ea;border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:8px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.warnbox{background:#fff8e6;border:1px solid #f1d98a;border-radius:10px;padding:10px 12px;margin-bottom:12px;color:#6b5200}
+@media (max-width:560px){.step{padding:12px;gap:10px}#up .head{flex-direction:column;align-items:flex-start}}
 </style>
 </head>
 <body>
@@ -89,6 +111,55 @@ a{color:var(--accent)}
     <div id="tcHint" class="note" style="margin-top:8px" hidden>已下载 <code class="mono" id="tcZip"></code> 并打开 TapeCode：在首页点「导入 zip 或文件…」选这个 zip，再「上传到链上」选择容器即可。zip 根目录就是全部上链文件，报告在 <code class="mono">.tapepack/</code>（TapeCode 不导入）。</div>
     <div class="note" style="margin-top:8px">部署：<code class="mono">tapepack deploy-page &lt;产物目录&gt;</code> 生成钱包签名页，或用 MCP 的 diff 工具增量更新。</div>
   </div>
+</div>
+
+<div id="up" class="card" hidden>
+  <div class="head"><b style="font-size:18px">上传到链上</b>
+    <div class="seg" id="upChain"><button data-k="xlayer">X Layer</button><button data-k="bnb">BNB Chain</button><button data-k="base">Base</button></div>
+  </div>
+  <div id="upRecover" class="warnbox" hidden><span id="upRecoverText"></span> <button id="upRecoverBtn" style="font-size:13px;padding:5px 12px">退回到我的钱包</button></div>
+  <div id="upMsg" class="warnbox" hidden></div>
+
+  <div class="step" id="stWallet"><i class="ck"></i><div class="body">
+    <div class="t">连接钱包</div>
+    <div id="wOff">
+      <div id="wList"></div>
+      <div id="wNone" class="note" style="margin-bottom:8px">没有检测到浏览器钱包扩展。</div>
+      <button id="wcBtn">WalletConnect 扫码（手机钱包）</button>
+      <div id="wcNeed" hidden style="margin-top:8px">
+        <div class="note">WalletConnect 需要一个 projectId（在 cloud.reown.com 免费创建项目获得，只保存在本浏览器）。</div>
+        <input type="text" id="wcPid" placeholder="WalletConnect projectId" style="max-width:320px"> <button id="wcSave" style="font-size:14px;padding:8px 14px">保存并连接</button>
+      </div>
+      <div id="wcBox" hidden><img id="wcQr" alt="WalletConnect 二维码"><div class="note" id="wcHint"></div>
+        <a id="wcLink" href="#">在钱包中打开</a> <button id="wcCopy" class="link">复制链接</button></div>
+    </div>
+    <div id="wOn" hidden><span class="mono" id="wAddr"></span> <span class="note" id="wName"></span> <button id="wDisconnect" class="link">断开</button></div>
+  </div></div>
+
+  <div class="step" id="stBox"><i class="ck"></i><div class="body">
+    <div class="t">选择容器 <button id="boxRescan" class="link" title="重新扫描">刷新</button></div>
+    <select id="boxSel"></select>
+    <div class="note" id="boxStatus" style="margin-top:6px"></div>
+    <div class="note" id="boxScan"></div>
+    <details id="boxManual" hidden style="margin-top:6px"><summary class="note">没找到？输入站点名</summary>
+      <input type="text" id="boxInput" placeholder="如 1.2.344" style="max-width:240px;margin-top:6px"> <button id="boxAdd" style="font-size:14px;padding:8px 14px">添加</button></details>
+  </div></div>
+
+  <div class="step" id="stProj"><i class="ck"></i><div class="body">
+    <div class="t">选择项目</div>
+    <div id="projName" class="mono" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;max-width:440px;background:#fcfcfc"></div>
+    <div class="note" id="projInfo" style="margin-top:6px"></div>
+    <label class="chk note" id="rmLeftWrap" hidden><input type="checkbox" id="rmLeft"> 同时删除链上多余文件<span id="rmLeftN"></span></label>
+  </div></div>
+
+  <button id="upGo" class="primary" disabled>上传</button>
+  <div id="upRun" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><i class="spin"></i><span id="upText"></span></span><button id="upCancel" class="link">取消</button></div>
+    <div class="bar"><div id="upBar"></div></div>
+  </div>
+  <div id="upDone" hidden style="margin-top:12px"></div>
+  <button id="upRevoke" hidden style="font-size:13px;padding:6px 12px;margin-top:8px">撤销临时钱包授权</button>
+  <div class="note" style="margin-top:12px">上传方式与 TapeCode 一致：你的钱包只需确认「充值临时钱包」和「授权它写入本容器 24 小时」两笔，文件由临时钱包逐笔写入，结束后剩余余额自动退回、临时钥匙删除。授权只能写网站文件，碰不到你的 NFT 和资产。</div>
 </div>
 
 <div id="files" class="card" hidden><b>文件清单</b><div id="fileGroups"></div></div>

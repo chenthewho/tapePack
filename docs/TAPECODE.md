@@ -11,7 +11,7 @@
 | `/u/<电路ID>` | 打开某个电路的个人主页 | 不能 |
 | `message` 事件 | 只接受**同源**消息（`tape-eth-req` / `tape-state`，给内嵌预览用） | 不能：跨站消息被忽略 |
 
-结论：**目前没有跨站把文件交给 TapeCode 的入口**，「一键带文件跳转」需要 TapeCode 增加一个接收端（见下文协议）。在此之前，TapePack 网页版的「去 TapeCode 上链」按钮做两步：下载 zip + 新标签打开 tapecode.ai，用户在首页选这个 zip 导入。
+结论：**目前没有跨站把文件交给 TapeCode 的入口**，「一键带文件跳转」需要 TapeCode 增加一个接收端（见下文协议）。因此 TapePack 网页版**内置了与 TapeCode 一致的「上传到链上」**（[UPLOAD.md](UPLOAD.md)），不必跳转；仍保留「去 TapeCode 上链」按钮（下载 zip + 打开 tapecode.ai）给习惯在 TapeCode 管理项目的用户。
 
 ## zip 目录约定（TapePack 产物 → TapeCode 导入）
 
