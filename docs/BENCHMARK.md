@@ -9,12 +9,13 @@
 
 | 站点 | 类型 | 输入 | 剪枝 | 产物 | 体积节省 | **gas 节省** | 卷/分片 |
 |---|---|---|---|---|---|---|---|
-| landing | 展示站（多页+SVG） | 12.2KB | -3 文件 | 7.4KB | 38.0% | **45.7%** | 1 卷 + 3 页入口 |
-| spa | 单页应用（构建产物 JS/CSS/JSON/map） | 96.0KB | -1 | 18.9KB | 80.3% | **80.2%** | 1 卷 |
+| landing | 展示站（多页+SVG） | 12.2KB | -3 文件 | 8.1KB | 31.8% | **41.3%** | 1 卷 + 3 页入口 |
+| spa | 单页应用（构建产物 JS/CSS/JSON/map） | 96.0KB | -1 | 19.3KB | 79.4% | **79.3%** | 1 卷 |
 | media | 重媒体（噪点照片级图片） | 1.93MB | -1 | 937KB | 51.5% | **51.6%** | 2 卷 |
 | media-lossy | 同上（max + WebP 有损对照） | 1.93MB | -1 | 796KB | 58.8% | **58.9%** | 2 卷 |
 | tool | 工具站（Worker + 9MB wasm） | 9.45MB | -3 | 9.46MB | 0% | 0% | 3 卷 / 1 文件分片 |
-| docs | 文档站（10 页 + 大量未引用源稿） | 100KB | -8 | 12.5KB | 87.3% | **83.8%** | 1 卷 + 11 页入口 |
+| docs | 文档站（10 页 + 大量未引用源稿） | 100KB | -8 | 12.7KB | 87.0% | **83.5%** | 1 卷 + 11 页入口 |
+| vite-react | **真实框架应用**（Vite 8 + React 19 + React Router 懒加载） | 319KB | 0 | 134KB | 58.0% | **58.3%** | 2 卷 |
 
 要点：
 
@@ -34,6 +35,7 @@
 | media-lossy | 通过（视觉与无损档无明显差异，q82 WebP） | ![media-lossy](benchmark-shots/media-lossy.png) |
 | tool | 通过（点「计算」：Worker 从档案取回分片拼合的 9,449,529B wasm，字节数精确） | ![tool](benchmark-shots/tool.png) |
 | docs | 通过（10 页导航） | ![docs](benchmark-shots/docs.png) |
+| vite-react | 通过（沙盒与网关两种外壳：首页取 `data.json`、懒加载「关于」「图库」、图库动态 CSS 与大图、深链 `/gallery`） | ![vite-react](benchmark-shots/vite-react.png) |
 
 ## 本轮基准暴露并修复的问题
 
@@ -72,9 +74,27 @@ loader 原为单个 ~7.7KB 的未压缩 index.html。现拆为两段：
 
 验证：真实沙盒下 landing `about.html`、docs `0.html` 作入口渲染正确；直开 `/page2.html` 正确；sim 双模式 13/13（sim 已按查看器规则预取 `.js`）。
 
+## 真实框架应用兼容（基准后补）
+
+用 Vite 8 + React 19 + React Router 的真实构建产物（`test/fixture-vite-react`，源码见 `-src`）实测，原 loader **懒加载路由全部失效**：
+
+| 问题 | 原因 | 修复（loader 渲染段） |
+|---|---|---|
+| `Failed to resolve module specifier './About-x.js'` | blob 模块里相对 `import()` 无法以 blob 地址为基准解析 | 指向档案 JS 的相对 / 根路径说明符改写为裸说明符 `tpk:<路径>`，注入 import map 指向各自 blob（循环依赖也成立）；含 Vite 8 / rolldown 的反引号 `` import(`./x.js`) `` |
+| 预加载助手报 `Invalid relative url` | Vite 用 `import.meta.resolve` 求依赖地址 | `import.meta.url` / `import.meta.resolve` 一律换成文件的站点虚拟地址 |
+| 懒加载页的 CSS、React 设置的 `<img src>` 404 | 运行时赋值的地址不经过渲染时的 DOM 改写 | 接管 `setAttribute` 与 `img.src` / `link.href` / `script.src` 等属性 setter，赋值时即换成 blob（`<a href>` 不动）；XHR GET 同样映射（axios） |
+| 查看器里 React Router 落到 404 | 沙盒地址是外壳的 `/viewer/frame.html` | 沙盒内 `history.replaceState` 到本页站点路径（须用外壳来源拼绝对地址） |
+| 偶发读到默认样式 | 站点脚本早于样式表加载完执行 | 执行脚本前等样式表就绪（浏览器「阻塞脚本的样式表」语义） |
+
+按需打包：无 ES 模块的站点剥离模块图，无任何脚本的站点再剥离运行时映射（`renderBootJs` 的 `modules` / `runtime`，判定从宽）。代价：有脚本的小站渲染段 gzip 后约 +0.6KB（landing gas 节省 45.7% → 41.3%），纯静态站基本不变（docs 83.8% → 83.5%）。
+
+另修测试外壳 `sim.html` 的同类竞争（监听晚于沙盒就绪，单文件模式约 1/10 卡住），修后双模式各连续 10–20 次全部通过。
+
 ## 已知限制（后续工作）
 
-- **Worker 剩余边界**：module worker / 主线程模块中的**静态相对 import**（`import './x.js'`）在 blob 基址下仍无法解析（bundler 产物通常单文件，影响小）；`SharedWorker`、Worker 内再起 Worker、Worker 内 `XMLHttpRequest` 未覆盖。
+- **Worker 剩余边界**：module worker 内的相对 `import`（Worker 不继承页面的 import map）、`SharedWorker`、Worker 内再起 Worker、Worker 内 `XMLHttpRequest` 未覆盖。
+- **查看器内的前端路由跳转**：查看器外壳拦截站内链接点击做整页导航，且不把目标路径交给页面，所以 SPA 在查看器里点链接会回到首页（不经 TapePack 的 SPA 同样如此）；网关 / 扩展真域名模式不受影响。
+- 非字面量的动态 `import(变量)` 无法静态改写（构建工具产物一般都是字面量）。
 - loader 固定成本：index.html 2.95KB + 档案内约 2.3KB。引导段再压需手写（中文错误文案每字 3 字节，约占 300B）。
 - 单文件 >8.4MB 走分片，但整站仍受 32MB 内存量上限（loadSite）约束。
 

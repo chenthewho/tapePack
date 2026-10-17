@@ -234,26 +234,98 @@
           });
         });
       }
-      var jsBlobs = new Map();
+      var jsBlobs = new Map(), urlMemo = new Map();
+      // 每个档案文件只建一个 blob 地址：import map、modulepreload、运行时赋值命中同一个模块实例
       var url = function (p) {
+        if (urlMemo.has(p)) return urlMemo.get(p);
         var b = files.has(p) ? (cssBlobs.get(p) || jsBlobs.get(p) || files.get(p)) : null;
-        return b ? URL.createObjectURL(b) : null;
+        var u = b ? URL.createObjectURL(b) : null;
+        if (u) urlMemo.set(p, u);
+        return u;
       };
       // 先把所有 CSS 处理完（@import 递归），再做 DOM 改写
       await Promise.all([...files.keys()].filter(function (p) { return /\.css$/i.test(p); }).map(ensureCss));
 
-      // 以下 Worker/import.meta 支持仅在站点 JS 用到时由打包器保留（否则剥离，省 ~1.3KB 上链字节）
-      /*TPK_WORKER{*/
-      // JS 预处理：blob 模块里 import.meta.url 是 blob 地址，无法作相对基准
-      // （new URL('./w.js', import.meta.url) 直接抛错）→ 替换为该文件在站点下的虚拟地址
       function vurl(p) { try { return new URL(p, baseDir || document.baseURI).href; } catch (e) { return p; } }
+      var dirOf = function (p) { return p.indexOf('/') < 0 ? '' : p.slice(0, p.lastIndexOf('/') + 1); };
+      // 下面两段由打包器按需保留：站点没有 ES 模块时剥离模块图，没有任何脚本时剥离运行时映射（剥离后用这里的缺省）
+      var jsPaths = [], importMap = {};
+      var modSpec = function (t) { return t; }, metaFix = function (t) { return t; };
+      /*TPK_MOD{*/
+      // ES 模块图：blob 模块里相对 / 根路径的 import 无法解析（基准是 blob 地址，Vite 懒加载路由
+      // import('./About-x.js') 直接报错）→ 改写成裸说明符 tpk:<档案路径>，由 import map 指向各自 blob
+      // （名字不依赖模块地址，循环依赖也成立）。import.meta.url 换成文件在站点下的虚拟地址。
+      // 引号含反引号：Vite 8 / rolldown 输出 import(`./About-x.js`)（不含 ${} 的模板字符串）
+      var SPEC = /(\bimport\s*\(\s*|\bfrom\s*|\bimport\s*)(["'`])((?:\.\.?)?\/[^"'`\s$]*)\2/g;
+      modSpec = function (src, dir) {
+        return src.replace(SPEC, function (m, pre, q, spec) {
+          var tp = toPathIn(spec, dir);
+          return tp && /\.m?js$/i.test(tp) ? pre + q + 'tpk:' + tp + q : m;
+        });
+      };
+      // import.meta.url / import.meta.resolve 改为以文件虚拟地址为基准（Vite 预加载助手用 resolve 求依赖地址）
+      metaFix = function (t, p) {
+        var v = JSON.stringify(vurl(p));
+        return t.replace(/\bimport\.meta\.url\b/g, v).replace(/\bimport\.meta\.resolve\b/g, '((s)=>new URL(s,' + v + ').href)');
+      };
       function ensureJs(p) {
         return files.get(p).text().then(function (t) {
-          if (t.indexOf('import.meta.url') < 0) return;
-          jsBlobs.set(p, new Blob([t.replace(/\bimport\.meta\.url\b/g, JSON.stringify(vurl(p)))], { type: typeOf(p) }));
+          var out = modSpec(metaFix(t, p), dirOf(p));
+          if (out !== t) jsBlobs.set(p, new Blob([out], { type: typeOf(p) }));
         });
       }
-      await Promise.all([...files.keys()].filter(function (p) { return /\.m?js$/i.test(p); }).map(ensureJs));
+      jsPaths = [...files.keys()].filter(function (p) { return /\.m?js$/i.test(p); });
+      await Promise.all(jsPaths.map(ensureJs));
+      jsPaths.forEach(function (p) { importMap['tpk:' + p] = url(p); });
+      /*}TPK_MOD*/
+
+      /*TPK_RT{*/
+      // 运行时资源地址：框架运行时设置的 src/href（React 的 <img src>、Vite 动态插入的 CSS / modulepreload）
+      // 在赋值那一刻换成档案 blob —— 先按原地址请求再改就晚了（Vite 会因 CSS 加载失败中止路由）。
+      // <a>/<area>/<base> 的 href 是导航，不动。XMLHttpRequest 的 GET 同样映射（axios 等）。
+      function mapUrl(v) {
+        if (v == null || v instanceof Object && !(v instanceof URL)) return v;
+        var s = String(v);
+        if (!s || /^(data:|blob:|#|mailto:|javascript:|about:)/i.test(s)) return v;
+        var p = toPath(s), u = p && url(p);
+        return u || v;
+      }
+      function mapSrcset(v) {
+        return v == null ? v : String(v).split(',').map(function (c) {
+          var parts = c.trim().split(/\s+/, 2);
+          return mapUrl(parts[0]) + (parts[1] ? ' ' + parts[1] : '');
+        }).join(', ');
+      }
+      var NAV = { a: 1, area: 1, base: 1 };
+      var sa = Element.prototype.setAttribute;
+      Element.prototype.setAttribute = function (n, v) {
+        var k = String(n).toLowerCase();
+        if ((k === 'src' || k === 'href' || k === 'poster' || (k === 'data' && this.localName === 'object')) && !NAV[this.localName]) v = mapUrl(v);
+        else if (k === 'srcset' || k === 'imagesrcset') v = mapSrcset(v);
+        return sa.call(this, n, v);
+      };
+      [['HTMLImageElement', 'src'], ['HTMLImageElement', 'srcset', 1], ['HTMLScriptElement', 'src'], ['HTMLLinkElement', 'href'],
+       ['HTMLSourceElement', 'src'], ['HTMLSourceElement', 'srcset', 1], ['HTMLMediaElement', 'src'], ['HTMLVideoElement', 'poster'],
+       ['HTMLEmbedElement', 'src'], ['HTMLObjectElement', 'data'], ['HTMLTrackElement', 'src']].forEach(function (x) {
+        var C = window[x[0]], d = C && Object.getOwnPropertyDescriptor(C.prototype, x[1]);
+        if (!d || !d.set) return;
+        Object.defineProperty(C.prototype, x[1], {
+          configurable: true, enumerable: d.enumerable, get: d.get,
+          set: function (v) { d.set.call(this, x[2] ? mapSrcset(v) : mapUrl(v)); },
+        });
+      });
+      if (window.XMLHttpRequest) {
+        var xo = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (m, u) {
+          var a = Array.prototype.slice.call(arguments);
+          if (a.length > 1 && /^(get|head)$/i.test(String(m))) a[1] = mapUrl(u instanceof URL ? u.href : u);
+          return xo.apply(this, a);
+        };
+      }
+      /*}TPK_RT*/
+
+      // Worker 支持仅在站点 JS 用到时由打包器保留（否则剥离）
+      /*TPK_WORKER{*/
 
       // Worker 拦截：包内脚本以 blob 启动，并前置垫片把 worker 内的 fetch/importScripts
       // 按 worker 的虚拟地址解析回档案（blob worker 里相对路径本会落空）
@@ -318,7 +390,29 @@
       }
       document.body.parentNode.replaceChild(document.adoptNode(doc.body), document.body);
 
-      // 3) 依原顺序重建脚本：经典脚本串行等待，模块脚本按序追加
+      // 脚本执行前等样式表就绪：浏览器里脚本会等前面的样式表加载完（阻塞脚本的样式表），
+      // 站点代码可以在顶层直接读生效的样式；不等就是时序竞争（偶发读到默认样式）
+      await Promise.all(Array.prototype.map.call(document.querySelectorAll('link[rel~="stylesheet"]'), function (l) {
+        return l.sheet ? null : new Promise(function (res) {
+          l.addEventListener('load', res); l.addEventListener('error', res); setTimeout(res, 5000);
+        });
+      }));
+
+      // 预览沙盒（查看器）：地址栏路径是外壳的 frame.html，前端路由（React Router 等）会落到 404
+      // → 改成本页的站点路径（replaceState 不触发导航）；网关 / 直开时基准与地址同源，不动
+      try {
+        // 必须用外壳来源拼绝对地址：相对地址会按 <base>（site.tape.invalid）解析成跨源而被拒
+        if (new URL(document.baseURI).origin !== location.origin) history.replaceState(history.state, '', location.origin + (entry === 'index.html' ? '/' : '/' + entry));
+      } catch (e) {}
+
+      // 3) 依原顺序重建脚本：经典脚本串行等待，模块脚本按序追加。
+      //    先注入 import map（必须早于任何模块加载）；内联模块脚本同样改写说明符
+      if (jsPaths.length) {
+        var im = document.createElement('script');
+        im.type = 'importmap';
+        im.textContent = JSON.stringify({ imports: importMap });
+        document.head.appendChild(im);
+      }
       var chain = Promise.resolve();
       scripts.forEach(function (s) {
         chain = chain.then(function () {
@@ -335,7 +429,7 @@
               document.head.appendChild(el);
             });
           }
-          el.text = s.text;
+          el.text = isModule ? modSpec(metaFix(s.text, entry), dir) : s.text;
           document.head.appendChild(el); // 经典内联：追加即同步执行；模块内联：异步执行
         });
       });

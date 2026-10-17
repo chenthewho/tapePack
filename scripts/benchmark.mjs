@@ -16,7 +16,7 @@ import { extractAll } from '../packages/core/src/tpk.mjs';
 import { MAX_CHAIN_FILE, SPLIT_SUFFIX, BOOT_PATH } from '../packages/core/src/assemble.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs'];
+const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs', 'vite-react'];
 const OUT = path.join(ROOT, 'test/out-bench');
 
 fs.rmSync(OUT, { recursive: true, force: true });

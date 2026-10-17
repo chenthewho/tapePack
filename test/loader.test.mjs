@@ -57,3 +57,25 @@ test('多页入口：每个 HTML 一个极小入口 + 共享 tpk-loader.js；子
   // 单页站点保持内联入口
   assert.deepEqual((await renderEntries(template, files.slice(0, 1), [['g0.tpk', 1]])).map((e) => e.path), ['index.html']);
 });
+
+test('渲染段按需剥离：模块图 / 运行时映射的判定，八种组合均为合法脚本', async () => {
+  const { usesModules, usesScripts } = await import('../packages/core/src/assemble.mjs');
+  const f = (path, text) => ({ path, bytes: enc.encode(text) });
+  assert.equal(usesModules([f('index.html', '<p>hi</p>'), f('a.css', 'x{}')]), false);
+  assert.equal(usesModules([f('js/site.js', 'document.title = "x"')]), false);
+  assert.equal(usesModules([f('index.html', '<script type="module" src="a.js"></script>')]), true);
+  assert.equal(usesModules([f('a.js', 'const B=()=>import(`./b.js`)')]), true);
+  assert.equal(usesModules([f('a.js', 'import{x}from"./b.js";')]), true);
+  assert.equal(usesModules([f('a.js', 'export default 1')]), true);
+  assert.equal(usesModules([f('a.mjs', '1')]), true);
+  assert.equal(usesScripts([f('index.html', '<p>纯静态</p>'), f('a.css', 'x{}')]), false);
+  assert.equal(usesScripts([f('index.html', '<script>1</script>')]), true);
+  assert.equal(usesScripts([f('index.html', '<p></p>'), f('a.js', '1')]), true);
+  for (const worker of [false, true]) for (const modules of [false, true]) for (const runtime of [false, true]) {
+    const js = renderBootJs(template, [], { worker, modules, runtime });
+    assert.ok(!/TPK_(WORKER|MOD|RT)/.test(js), 'markers left');
+    assert.equal(js.includes('importMap[\'tpk:\''), modules);
+    assert.equal(js.includes('XMLHttpRequest.prototype.open'), runtime);
+    assert.doesNotThrow(() => new vm.Script(js), `${worker}/${modules}/${runtime}`);
+  }
+});

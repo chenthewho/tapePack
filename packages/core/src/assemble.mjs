@@ -160,17 +160,47 @@ export async function renderEntries(template, files, groups, opts = {}) {
 }
 
 /**
- * loader 渲染段（.tpk-boot.js）：从模板摘出，按需剥离 Worker 支持。调用方最小化后作为
+ * loader 渲染段（.tpk-boot.js）：从模板摘出，按需剥离可选段。调用方最小化后作为
  * { path: BOOT_PATH } 文件加入档案（文本组，享受 gzip），再 buildOutputs。
- * @param {{ worker?: boolean }} [opts] worker：强制保留/剥离；缺省按站点脚本自动判断
+ * 可选段（缺省按站点内容自动判断，漏判会坏站，所以判定从宽）：
+ *   worker  —— Worker 拦截（站点脚本出现 Worker( 或 import.meta.url）
+ *   modules —— ES 模块图：相对 import 改写 + import map + import.meta（站点有 ES 模块语法）
+ *   runtime —— 运行时资源地址映射 setAttribute/属性/XHR（站点有任何脚本）
+ * @param {{ worker?: boolean, modules?: boolean, runtime?: boolean }} [opts] 强制保留/剥离
  */
 export function renderBootJs(template, files, opts = {}) {
   const m = template.match(BOOT_RE);
   if (!m) throw new Error('loader template missing tpk/boot section');
-  // Worker/import.meta 支持按需保留：站点脚本（含 HTML 内联）用到才带，否则剥离省上链字节
-  return (opts.worker ?? usesWorker(files))
-    ? m[1].replace(/\/\*(TPK_WORKER\{|\}TPK_WORKER)\*\//g, '')
-    : m[1].replace(/\/\*TPK_WORKER\{\*\/[\s\S]*?\/\*\}TPK_WORKER\*\//g, '');
+  const keep = {
+    WORKER: opts.worker ?? usesWorker(files),
+    MOD: opts.modules ?? usesModules(files),
+    RT: opts.runtime ?? usesScripts(files),
+  };
+  let js = m[1];
+  for (const [tag, on] of Object.entries(keep)) {
+    js = on
+      ? js.replace(new RegExp(`/\\*(TPK_${tag}\\{|\\}TPK_${tag})\\*/`, 'g'), '')
+      : js.replace(new RegExp(`/\\*TPK_${tag}\\{\\*/[\\s\\S]*?/\\*\\}TPK_${tag}\\*/`, 'g'), '');
+  }
+  return js;
+}
+
+const SCRIPT_FILE = /\.(m?js)$/i;
+const HTML_FILE = /\.html?$/i;
+/** 站点是否用 ES 模块（.mjs、<script type=module>、import/export 语法、import.meta） */
+export function usesModules(files) {
+  const td = new TextDecoder();
+  return files.some((f) => {
+    if (/\.mjs$/i.test(f.path)) return true;
+    if (HTML_FILE.test(f.path)) return /<script\b[^>]*type\s*=\s*["']?module/i.test(td.decode(f.bytes));
+    if (!SCRIPT_FILE.test(f.path)) return false;
+    return /\bimport\s*[({"'`*\w]|\bexport\s*[{*\w]|\bimport\.meta\b/.test(td.decode(f.bytes));
+  });
+}
+/** 站点是否有任何脚本（JS 文件或 HTML 内联 / 外链 <script>） */
+export function usesScripts(files) {
+  const td = new TextDecoder();
+  return files.some((f) => SCRIPT_FILE.test(f.path) || (HTML_FILE.test(f.path) && /<script\b/i.test(td.decode(f.bytes))));
 }
 
 /** 站点脚本是否用到 Worker 或 import.meta.url（loader 需对应垫片） */

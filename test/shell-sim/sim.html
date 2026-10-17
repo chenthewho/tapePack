@@ -14,7 +14,7 @@
 </head>
 <body>
 <h2>TapePack Phase 0 · 预览沙盒模拟（复用 TapeKit frame.html，CSP 一字未改）</h2>
-<iframe id="f" sandbox="allow-scripts" src="/viewer/frame.html"></iframe>
+<iframe id="f" sandbox="allow-scripts"></iframe>
 <div id="summary" class="wait">等待站点结果…</div>
 <table id="rows"></table>
 <pre id="raw" style="background:#f6f6f6;padding:10px;font-size:12px;white-space:pre-wrap;max-width:820px"></pre>
@@ -72,6 +72,8 @@ addEventListener('message', (ev) => {
     window.__results.external.push(m.url);
   }
 });
+// 监听就绪后再加载沙盒：否则档案还在下载时 hp-ready 已发出、无人接收（单文件模式档案更大，约 1/10 概率卡住）
+f.src = '/viewer/frame.html';
 
 function verdict() {
   const r = window.__results.app;

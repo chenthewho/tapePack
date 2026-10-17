@@ -198,3 +198,6 @@ for (const d of fs.readdirSync(SITES)) {
   summary[d] = { files, bytes };
 }
 console.log(JSON.stringify(summary, null, 2));
+
+// ---------- 7) vite-react 真实框架应用（入库的 Vite 构建产物，见 test/fixture-vite-react-src）----------
+fs.cpSync(path.join(ROOT, 'test/fixture-vite-react'), path.join(SITES, 'vite-react'), { recursive: true });
