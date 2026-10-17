@@ -44,3 +44,14 @@ X Layer 主网实测约 2 秒。结果按钱包缓存，下次连接立即显示
 手机钱包（币安钱包 App、OKX、MetaMask 等）经 **Reown AppKit 1.8.24 + ethers 适配器**（WalletConnect 2.23.7）连接——与 TapeCode 线上同款配置（三条链、推荐钱包顺序、关闭邮箱/社交登录），点「WalletConnect 扫码 / 更多钱包」弹出 AppKit 窗口，可选「Binance Wallet」得到币安专用二维码。曾用底层 `@walletconnect/ethereum-provider` 自绘二维码，币安 App 扫码后停在「正在配对」，故改为与 TapeCode 一致。
 
 需要 projectId（在 dashboard.reown.com 免费创建项目获得）：本地写 `packages/web/.env.local` 的 `VITE_WC_PROJECT_ID`（已加入 .gitignore），或页面首次点击时填写（只存在本浏览器）。`localhost` 无需加白名单；正式部署时在 Reown 后台把站点域名加入白名单（约 15 分钟生效）。
+
+### 待验证（2026-10-17）
+
+在 `http://localhost` 下用币安钱包 App 扫码：中继已接受会话提议（`wc_proposeSession` → true），但 App 一直停在「WalletConnect 正在配对…」；换成与 TapeCode 完全同款的 AppKit 后现象不变。剩余差异只有**来源域名**（TapeCode 为 https 正式域名）与 projectId。推测币安 App 对 localhost / 未验证域名不响应。
+
+**部署到 https 正式域名后再测**：
+1. 在 Reown 后台把正式域名加入项目 allowlist（让 Verify 判定为已验证，约 15 分钟生效）；
+2. 用币安 App 扫码连接，验证「充值 + 授权」两笔确认与上传全流程；
+3. 若仍停在配对，再对比 projectId（可临时在页面里换一个 Reown 项目）。
+
+在此之前，本地联调用浏览器扩展钱包或分叉链测试（见上文「测试」）；手机钱包用户可用「去 TapeCode 上链」。
