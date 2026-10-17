@@ -4,8 +4,8 @@
 import { getAddress } from 'ethers';
 import { chainContext, chainKeyOf, resolveContainer, siteState, readSiteFile } from '@tapepack/core/src/onchain.mjs';
 import { CHAINS } from '@tapepack/core/src/chains.mjs';
-import { packWeb } from './pipeline.js';
-import { costRows, fmtBytes, fmtUsd, SITE_CAP } from './workbench.js';
+import { packWeb, outputsToZip } from './pipeline.js';
+import { costRows, fmtBytes, fmtUsd, SITE_CAP, saveAs, artifactDesc, zipNameOf } from './workbench.js';
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const READERS = 4; // 并发读文件数（每个文件内部的分段读取另有并发）
@@ -22,7 +22,7 @@ function ctxFor(key, shift = 0) {
 const fail = (kind, msg) => Object.assign(new Error(msg || kind), { kind });
 const short = (a) => a.slice(0, 6) + '…' + a.slice(-4);
 
-export const adInitial = () => ({ phase: 'idle', err: null, chain: '', name: '', container: '', total: 0, done: 0, bytes: 0, recent: [], inflight: [], res: null, tape: null, shift: 0 });
+export const adInitial = () => ({ phase: 'idle', err: null, chain: '', name: '', container: '', total: 0, done: 0, bytes: 0, recent: [], inflight: [], res: null, tape: null, shift: 0, showDetail: false });
 
 export function adController(comp) {
   const get = () => comp.state.ad;
@@ -107,7 +107,7 @@ export function adController(comp) {
       const pick = (rows) => rows?.find((y) => y.chain === ctx.key && !y.error);
       const a = pick(raw), b = pick(packed);
       const res = { ...r, files, chainKey: ctx.key, usd: a && b ? a.totalUsd - b.totalUsd : null };
-      set({ phase: 'done', res });
+      set({ phase: 'done', res, showDetail: false });
       comp._onAddrResult?.();
     } catch (e) {
       if (job.id !== id) return;
@@ -122,13 +122,16 @@ export function adController(comp) {
     resume: () => { if (job) run(true); },
     switchRpc: () => { if (job) { set({ shift: get().shift + 1 }); run('rpc'); } },
     reset: () => { if (job) job.id = {}; job = null; set(adInitial()); },
+    toggleDetail: () => set({ showDetail: !get().showDetail }),
+    download: () => { const r = get().res; if (r) saveAs(zipNameOf(get().name), outputsToZip(r.outputs, r.report), 'application/zip'); },
+    downloadFile: (o) => () => saveAs(o.path, o.bytes),
     /** 重新上传要用的东西（Deploy 流程用） */
     target: () => (job && get().res ? { chainKey: job.ctx.key, container: job.container, name: job.name, byName: !ADDR.test(String(job.input).trim()), res: get().res } : null),
   };
 }
 
 /** 渲染值 */
-export function adVals(comp, x) {
+export function adVals(comp, x, act) {
   const a = comp.state.ad;
   const v = {
     adBusy: a.phase === 'locating' || a.phase === 'reading' || a.phase === 'packing',
@@ -165,6 +168,17 @@ export function adVals(comp, x) {
     v.adNewSize = fmtBytes(rep.output.bytes) + ' · ' + x.filesN(rep.output.files);
     v.adBarW = Math.max(1, Math.min(100, rep.output.ratio * 100)).toFixed(1) + '%';
     v.adShown = a.name;
+    // 压缩明细：链上原文件（剪枝的标出）与上链产物
+    v.adDetailOpen = a.showDetail;
+    v.adDetailLabel = x.adDetail + (a.showDetail ? ' ▴' : ' ▾');
+    const pruned = new Set(rep.pruned?.files || []);
+    v.adSrcHead = x.adSrcHead(rep.input.files, fmtBytes(rep.input.bytes)) + (pruned.size ? ' · ' + x.adPrunedN(pruned.size, fmtBytes(rep.pruned.bytes)) : '');
+    v.adSrcRows = a.res.files.slice().sort((p, q) => q.bytes.length - p.bytes.length).map((f) => ({
+      path: f.path, size: fmtBytes(f.bytes.length), tag: pruned.has(f.path) ? x.adPrunedTag : '',
+      color: pruned.has(f.path) ? '#6B6A66' : '#EFEEEA', strike: pruned.has(f.path) ? 'line-through' : 'none',
+    }));
+    v.adOutHead = x.adOutHead(rep.output.files, fmtBytes(rep.output.bytes));
+    v.adOutRows = a.res.outputs.map((o) => ({ path: o.path, size: fmtBytes(o.bytes.length), desc: artifactDesc(o, a.res.outputs, x), dl: act.downloadFile(o) }));
   }
   return v;
 }

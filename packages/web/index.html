@@ -65,6 +65,7 @@ a{color:#111111}a:hover{color:#F04D12}
 .tp-file:focus-within{outline:2px solid #F04D12;outline-offset:2px}
 .tp-ad-busy{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px 28px;align-items:center}
 @media (max-width:720px){.tp-ad-busy{grid-template-columns:minmax(0,1fr)}.tp-ad-busy > svg{max-width:120px !important}}
+.tp-ad-detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px 40px}
 .tp-dp{display:grid;grid-template-columns:minmax(0,1fr) 340px}
 .tp-dp-side{border-left:1px solid rgba(17,17,17,.12)}
 .tp-dp-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
@@ -329,7 +330,19 @@ a{color:#111111}a:hover{color:#F04D12}
             <p style="margin: 14px 0 0; font-size: clamp(22px, 2.4vw, 28px); font-weight: 900; overflow-wrap: anywhere">{{wbName}}</p>
             <div style="margin-top: 6px; font-family: var(--mono); font-size: 12px; color: #5F5E5A">{{wbSummary}}</div>
             <div style="margin-top: 18px; border-top: 1px solid #111111; font-family: var(--mono); font-size: 12px">
-              <sc-for list="{{wbRows}}" as="r">
+              <div id="wb-files" style="max-height: {{wbListMax}}; overflow-y: auto">
+                <sc-for list="{{wbRows}}" as="r">
+                <div style="display: grid; grid-template-columns: minmax(0, 1fr) 76px 58px; gap: 8px; align-items: center; min-height: 36px; padding: 6px 0; border-bottom: 1px solid rgba(17,17,17,.12); color: {{r.color}}">
+                  <span style="overflow-wrap: anywhere">{{r.path}}{{r.tag}}</span>
+                  <span style="text-align: right; text-decoration: {{r.strike}}">{{r.size}}</span>
+                  <span style="display: flex; justify-content: flex-end">
+                    <sc-if value="{{r.pruned}}"><label style="display: flex; align-items: center; gap: 4px; font-size: 11px; color: #111111; cursor: pointer"><input type="checkbox" checked="{{r.kept}}" onChange="{{r.toggle}}" style="width: 15px; height: 15px; margin: 0; accent-color: #111111">{{x.keepIt}}</label></sc-if>
+                  </span>
+                </div>
+                </sc-for>
+              </div>
+              <sc-if value="{{wbMore}}"><button type="button" onClick="{{wbToggleAll}}" aria-expanded="{{wbShowAll}}" aria-controls="wb-files" style="width: 100%; min-height: 40px; padding: 8px 0; border: 0; border-bottom: 1px solid rgba(17,17,17,.12); background: transparent; text-align: left; font-family: var(--mono); font-size: 12px; color: #111111; text-decoration: underline; text-underline-offset: 3px">{{wbMore}}</button></sc-if>
+              <sc-for list="{{wbRowsDropped}}" as="r">
                 <div style="display: grid; grid-template-columns: minmax(0, 1fr) 76px 58px; gap: 8px; align-items: center; min-height: 36px; padding: 6px 0; border-bottom: 1px solid rgba(17,17,17,.12); color: {{r.color}}">
                   <span style="overflow-wrap: anywhere">{{r.path}}{{r.tag}}</span>
                   <span style="text-align: right; text-decoration: {{r.strike}}">{{r.size}}</span>
@@ -338,7 +351,6 @@ a{color:#111111}a:hover{color:#F04D12}
                   </span>
                 </div>
               </sc-for>
-              <sc-if value="{{wbMore}}"><div style="padding: 8px 0; color: #6B6A66">{{wbMore}}</div></sc-if>
             </div>
           </div>
           <div style="display: flex; flex-direction: column; gap: 16px; padding: clamp(20px, 3vw, 32px); border-left: 1px solid rgba(17,17,17,.14); background: #EFEEEA" class="tp-wb2-side">
@@ -519,6 +531,32 @@ a{color:#111111}a:hover{color:#F04D12}
         <sc-if value="{{adGain}}"><button type="button" onClick="{{deploy}}" class="tp-cta" style="min-height: 54px; padding: 0 28px; background: #F04D12; color: #111111; border: 1.5px solid #EFEEEA; border-radius: 2px; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .1em">{{deployLabel}}</button></sc-if>
         <span style="font-family: var(--mono); font-size: 11px; color: #B3B2AC">{{deployNote}}</span>
       </div>
+      <div style="margin-top: 28px; padding-top: 14px; border-top: 1px solid #3A3A38">
+        <button type="button" onClick="{{adToggleDetail}}" aria-expanded="{{adDetailOpen}}" aria-controls="ad-detail" style="padding: 6px 0; border: 0; background: transparent; color: #EFEEEA; font-family: var(--mono); font-size: 12px; letter-spacing: .06em">{{adDetailLabel}}</button>
+      </div>
+      <sc-if value="{{adDetailOpen}}">
+        <div id="ad-detail" class="tp-pop tp-ad-detail" style="margin-top: 10px; font-family: var(--mono); font-size: 12px">
+          <div style="min-width: 0">
+            <div style="padding-bottom: 8px; border-bottom: 1px solid #3A3A38; color: #B3B2AC; line-height: 1.6">{{adSrcHead}}</div>
+            <div style="max-height: 360px; overflow-y: auto">
+              <sc-for list="{{adSrcRows}}" as="f">
+                <div style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 8px 0; border-bottom: 1px solid #262624; color: {{f.color}}"><span style="overflow-wrap: anywhere">{{f.path}}{{f.tag}}</span><span style="text-decoration: {{f.strike}}">{{f.size}}</span></div>
+              </sc-for>
+            </div>
+          </div>
+          <div style="min-width: 0">
+            <div style="padding-bottom: 8px; border-bottom: 1px solid #3A3A38; color: #F04D12; line-height: 1.6">{{adOutHead}}</div>
+            <sc-for list="{{adOutRows}}" as="o">
+              <div style="display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid #262624">
+                <span style="min-width: 0"><span style="overflow-wrap: anywhere">{{o.path}}</span><span style="display: block; margin-top: 3px; font-family: var(--disp); font-size: 12px; color: #B3B2AC">{{o.desc}}</span></span>
+                <span style="color: #B3B2AC">{{o.size}}</span>
+                <button type="button" onClick="{{o.dl}}" style="min-height: 32px; padding: 0 12px; border: 1px solid #5F5E5A; border-radius: 2px; background: transparent; color: #EFEEEA; font-family: var(--mono); font-size: 11px">{{x.dl}}</button>
+              </div>
+            </sc-for>
+            <button type="button" onClick="{{adDownload}}" class="tp-line" style="margin-top: 12px; min-height: 44px; padding: 0 18px; border: 1px solid #5F5E5A; border-radius: 2px; background: transparent; color: #EFEEEA; font-family: var(--mono); font-size: 12px">{{x.downloadZip}}</button>
+          </div>
+        </div>
+      </sc-if>
     </div>
   </sc-if>
   <!-- ============ 交付 · 直接上链（design/Deploy.html） ============ -->

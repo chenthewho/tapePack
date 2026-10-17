@@ -42,9 +42,16 @@ export async function costRows(files) {
   return (await chainPrices()).map((p) => (p.error ? { chain: p.chain.key, error: p.error } : chainCost(p.chain, est, { gasPriceGwei: p.gasPriceGwei, nativeUsd: nativeUsdOf(p.chain) })));
 }
 
-export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], error: '', big: null, stages: [], cur: 0, res: null, showArt: false, tcHint: false });
-const zipName = (w) => (w.name || 'site').replace(/[\\/:*?"<>|]/g, '_') + '-tapepack.zip';
-function saveAs(name, u8, type = 'application/octet-stream') {
+export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], error: '', big: null, stages: [], cur: 0, res: null, showArt: false, tcHint: false, showAll: false });
+/** 上链产物的说明（入口 / 共享引导脚本 / 文本档案 / 存储档案） */
+export function artifactDesc(o, outputs, x) {
+  if (o.group !== 'loader') return x.grp[o.group] || o.group;
+  if (o.path === 'tpk-loader.js') return x.grp.shared;
+  return outputs.some((y) => y.path === 'tpk-loader.js') ? x.grp.page : x.grp.loader;
+}
+export const zipNameOf = (name) => (name || 'site').replace(/[\\/:*?"<>|]/g, '_') + '-tapepack.zip';
+const zipName = (w) => zipNameOf(w.name);
+export function saveAs(name, u8, type = 'application/octet-stream') {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([u8], { type }));
   a.download = name; a.click();
@@ -75,7 +82,7 @@ export function wbController(comp) {
       rawGas: estimateGasForFiles(files.map((f) => ({ path: f.path, bytes: f.bytes }))).gasTotal,
       rawRows: null,
     };
-    set({ phase: 'analyzed', drag: false, error: '', big: null, name, files, ana, keep: [], res: null });
+    set({ phase: 'analyzed', drag: false, error: '', big: null, name, files, ana, keep: [], res: null, showAll: false });
     // 费用查询走公共 RPC，不阻塞后续操作；失败只显示 —
     costRows(files).then((rows) => { if (get().files === files) set({ ana: { ...get().ana, rawRows: rows } }); }, () => {});
   }
@@ -109,6 +116,7 @@ export function wbController(comp) {
     toggleKeep: (path) => () => { const k = new Set(get().keep); k.has(path) ? k.delete(path) : k.add(path); set({ keep: [...k] }); },
     reset: () => set(wbInitial()),
     toggleArt: () => set({ showArt: !get().showArt }),
+    toggleAll: () => set({ showAll: !get().showAll }),
     async pack() {
       const w = get();
       if (!w.files) return;
@@ -167,8 +175,7 @@ export function wbVals(comp, x, act) {
     const dropped = new Map(a.dropped.map((d) => [d.path, d]));
     const keep = new Set(w.keep);
     const sorted = w.files.slice().sort((p, q) => q.bytes.length - p.bytes.length);
-    const top = sorted.filter((f) => !dropped.has(f.path)).slice(0, 8);
-    v.wbRows = [...top, ...w.files.filter((f) => dropped.has(f.path))].map((f) => {
+    const row = (f) => {
       const dr = dropped.has(f.path), kept = keep.has(f.path);
       return {
         path: f.path, size: fmtBytes(f.bytes.length),
@@ -176,9 +183,16 @@ export function wbVals(comp, x, act) {
         pruned: dr, strike: dr && !kept ? 'line-through' : 'none', color: dr && !kept ? '#6B6A66' : '#111111',
         kept, toggle: act.toggleKeep(f.path),
       };
-    });
-    const shown = top.length + a.dropped.length;
-    v.wbMore = w.files.length > shown ? x.moreFiles(w.files.length - shown) : '';
+    };
+    // 上链文件默认只列最大的 8 个，其余可展开（展开后限高滚动）；将剪枝的文件始终列出，方便勾「保留」
+    const live = sorted.filter((f) => !dropped.has(f.path));
+    const TOP = 8;
+    v.wbRows = (w.showAll ? live : live.slice(0, TOP)).map(row);
+    v.wbRowsDropped = w.files.filter((f) => dropped.has(f.path)).map(row);
+    v.wbMore = live.length > TOP ? (w.showAll ? x.lessFiles : x.moreFiles(live.length - TOP) + ' ▾') : '';
+    v.wbShowAll = w.showAll;
+    v.wbListMax = w.showAll ? '480px' : 'none';
+    v.wbToggleAll = act.toggleAll;
     v.wbRawLine = x.rawLine(fmtGas(a.rawGas));
     v.wbRawCosts = ['bnb', 'xlayer', 'base'].map((k) => {
       const r = a.rawRows?.find((y) => y.chain === k);
@@ -220,11 +234,7 @@ export function wbVals(comp, x, act) {
     v.wbChainLabel = x.chainSave(CHAIN_NAMES.bnb);
     v.wbChainSave = raw && packed ? fmtUsd(save('bnb')) : '…';
     v.wbOtherSave = raw && packed ? ['xlayer', 'base'].map((k) => CHAIN_NAMES[k] + ' ' + fmtUsd(save(k))).join(' · ') : x.costPending;
-    const multi = w.res.outputs.some((o) => o.path === 'tpk-loader.js');
-    v.wbArtifacts = w.res.outputs.map((o) => ({
-      path: o.path, size: fmtBytes(o.bytes.length), dl: act.downloadFile(o),
-      desc: o.group !== 'loader' ? x.grp[o.group] || o.group : o.path === 'tpk-loader.js' ? x.grp.shared : multi ? x.grp.page : x.grp.loader,
-    }));
+    v.wbArtifacts = w.res.outputs.map((o) => ({ path: o.path, size: fmtBytes(o.bytes.length), dl: act.downloadFile(o), desc: artifactDesc(o, w.res.outputs, x) }));
     v.wbTcHint = w.tcHint ? x.tcHint(zipName(w)) : '';
     v.wbShowArt = w.showArt;
     v.wbArtLabel = x.artifacts(w.res.outputs.length) + (w.showArt ? ' ▴' : ' ▾');

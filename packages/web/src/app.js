@@ -157,7 +157,7 @@ export class Component extends DCLogic {
       anaTitle: '压缩前分析',
       anaSum: (n, size, multi, worker) => n + ' 个文件 · ' + size + ' · 入口 index.html · ' + (multi ? '多页' : '单页') + ' · ' + (worker ? '含 Worker' : '无 Worker'),
       anaEntry: '入口', willPrune: '将剪枝', keptTag: '保留', keepIt: '保留',
-      moreFiles: (n) => '…另有 ' + n + ' 个较小的文件',
+      moreFiles: (n) => '…另有 ' + n + ' 个较小的文件', lessFiles: '收起 ▴',
       rawLine: (g) => '不压缩直接上链 · ' + g + ' gas',
       anaHint: '没被页面引用的文件（README、source map 等）不会上链；确实需要的，勾「保留」。',
       packBtn: '▶ 压缩', reselect: '重新选择',
@@ -180,7 +180,9 @@ export class Component extends DCLogic {
         noIndex: ['无法压缩', '链上没有根目录 index.html。'],
         pack: ['压缩失败', '链上文件已读取，但压缩没有完成'],
       },
-      adNoGain: '这个站点已经很小，用 TapePack 重新上传省不了钱。', adTapeTitle: '这个站点已经用 TapePack 压缩过',
+      adNoGain: '这个站点已经很小，用 TapePack 重新上传省不了钱。',
+      adDetail: '压缩明细', adSrcHead: (n, s) => '现在链上的文件 ' + n + ' 个 · ' + s, adPrunedN: (n, s) => '其中 ' + n + ' 个未被引用（' + s + '），不再上链',
+      adPrunedTag: ' · 剪枝', adOutHead: (n, s) => '用 TapePack 上链的文件 ' + n + ' 个 · ' + s, adTapeTitle: '这个站点已经用 TapePack 压缩过',
       adTapeLine: (n, size, chain, name) => name + ' · ' + chain + ' · 链上 ' + n + ' 个文件 · ' + size,
       adTapeHint: '更新时拖入新版本，上传时自动只传变化的部分。', adTapeGo: '去压缩新版本 →',
       grp: { loader: '自解压入口：浏览器原生解压，无需外壳支持', page: '页面入口：几百字节，让这个页面可以直接打开', shared: '共享引导脚本：各页面入口共用', text: '文本档案：HTML / JS / CSS 合并后 gzip', stored: '存储档案：图片、字体、wasm 等原样保存' },
@@ -274,7 +276,7 @@ export class Component extends DCLogic {
       anaTitle: 'Before compression',
       anaSum: (n, size, multi, worker) => n + ' files · ' + size + ' · entry index.html · ' + (multi ? 'multi-page' : 'single page') + ' · ' + (worker ? 'uses Workers' : 'no Workers'),
       anaEntry: 'entry', willPrune: 'will be pruned', keptTag: 'kept', keepIt: 'Keep',
-      moreFiles: (n) => '…plus ' + n + ' smaller files',
+      moreFiles: (n) => '…plus ' + n + ' smaller files', lessFiles: 'Show less ▴',
       rawLine: (g) => 'Uploaded as-is · ' + g + ' gas',
       anaHint: 'Files no page references (README, source maps…) stay off-chain. Tick “Keep” for any you need.',
       packBtn: '▶ Compress', reselect: 'Choose again',
@@ -297,7 +299,9 @@ export class Component extends DCLogic {
         noIndex: ['Can’t compress', 'There is no index.html at the site root.'],
         pack: ['Compression failed', 'The on-chain files were fetched, but compression didn’t finish'],
       },
-      adNoGain: 'This site is already small — re-uploading with TapePack won’t save money.', adTapeTitle: 'This site is already compressed with TapePack',
+      adNoGain: 'This site is already small — re-uploading with TapePack won’t save money.',
+      adDetail: 'Compression details', adSrcHead: (n, s) => n + ' files on-chain now · ' + s, adPrunedN: (n, s) => n + ' unreferenced (' + s + ') stay off-chain',
+      adPrunedTag: ' · pruned', adOutHead: (n, s) => n + ' files to upload with TapePack · ' + s, adTapeTitle: 'This site is already compressed with TapePack',
       adTapeLine: (n, size, chain, name) => name + ' · ' + chain + ' · ' + n + ' files on-chain · ' + size,
       adTapeHint: 'To update, drop in the new version — only the changed parts are uploaded.', adTapeGo: 'Compress the new version →',
       grp: { loader: 'Self-extracting entry: native browser decompression, no shell support needed', page: 'Page entry: a few hundred bytes so this page opens directly', shared: 'Shared loader script used by every page entry', text: 'Text archive: HTML / JS / CSS merged and gzipped', stored: 'Stored archive: images, fonts, wasm kept as-is' },
@@ -338,7 +342,8 @@ export class Component extends DCLogic {
   _tween(key, dur) {
     this._tw = this._tw || {};
     if (this._tw[key]) cancelAnimationFrame(this._tw[key]);
-    if (this._reduce) { this.setState({ [key]: 1 }); return; }
+    // 页面不可见时 requestAnimationFrame 暂停（如读链期间切到别的标签页），直接给终值，回来时数字已正确
+    if (this._reduce || document.hidden) { this.setState({ [key]: 1 }); return; }
     const start = performance.now();
     const step = (now) => {
       const t = Math.min(1, (now - start) / dur);
@@ -535,7 +540,8 @@ export class Component extends DCLogic {
     const wb = this._wb;
     return {
       ...wbVals(this, x, wb),
-      ...adVals(this, x),
+      ...adVals(this, x, this._ad),
+      adToggleDetail: this._ad.toggleDetail, adDownload: this._ad.download,
       wbDragOver: wb.dragOver, wbDragLeave: wb.dragLeave, wbDrop: wb.drop, wbPickDir: wb.pickDir, wbPickZip: wb.pickZip,
       wbDemo: wb.demo, wbPack: wb.pack, wbReset: wb.reset, wbDownload: wb.download, wbToTapeCode: wb.toTapeCode, wbToggleArt: wb.toggleArt,
       x, langs, navItems, howSteps, tryTabs, faqs,
