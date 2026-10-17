@@ -15,9 +15,9 @@ export const FEE_CAP_USD = 2;       // 封顶 $2
 export const FEE_FREE_BELOW_USD = 0.1; // 节省额不到 $0.10 免费
 /** 收款地址（三条链同一个；OKX 钱包里 X Layer 显示为 XKO… 前缀，即同一地址） */
 export const FEE_TO = {
-  bnb: '0x00b985276f4cd5af5022c200be761bb9c9d4d34b',
-  xlayer: '0x00b985276f4cd5af5022c200be761bb9c9d4d34b',
-  base: '0x00b985276f4cd5af5022c200be761bb9c9d4d34b',
+  bnb: '0x6acf9e40122a37e8a43eb594efab2b1752158625',
+  xlayer: '0x6acf9e40122a37e8a43eb594efab2b1752158625',
+  base: '0x6acf9e40122a37e8a43eb594efab2b1752158625',
 };
 
 const gasOf = (files) => BigInt(estimateGasForFiles(files.map((f) => ({ path: f.path, bytes: f.bytes }))).gasTotal);

@@ -384,6 +384,19 @@ async function estimateWrite(ctx, from, data) {
   }
 }
 
+/**
+ * 原生币转账的 gas 上限。普通钱包收款固定 21000；智能账户（EIP-7702 委托、合约钱包——OKX 钱包在 X Layer 上会升级成这种）
+ * 收款要执行代码，21000 会「out of gas」。按收款方预估 ×1.3，预估不了时给 60000。
+ */
+async function transferGas(ctx, from, to) {
+  try {
+    const code = await ctx.rpc.call('eth_getCode', [getAddress(to), 'latest']);
+    if (!code || code === '0x') return 21_000n;
+    const est = BigInt(await ctx.rpc.call('eth_estimateGas', [{ from, to: getAddress(to), value: '0x1' }]));
+    return est > 21_000n ? (est * 13n) / 10n : 21_000n;
+  } catch { return 60_000n; }
+}
+
 /** 临时钥匙存取（浏览器传加密存储 web/src/keystore.js；测试传内存表）。按链分开存，退款后删除；load / save / clear 可同步可异步 */
 export function memoryKeyStore() {
   const m = new Map();
@@ -442,10 +455,14 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
 
   try {
     // 2) 充值：需要额 = 计划费用 ×1.3 + 退款手续费；不足才充，额外多充一点缓冲
-    const refundCost = 21_000n * gasPrice + 2n * (await l1FeeOf(ctx, { to: holder, value: 1n, gasPrice, gasLimit: 21_000 }));
+    // 转账 gas 按收款方预估：智能账户（EIP-7702 委托 / 合约钱包，如 OKX 智能账户）收款要执行代码，21000 不够
+    const refundGas = await transferGas(ctx, op.address, holder);
+    const refundCost = refundGas * gasPrice + 2n * (await l1FeeOf(ctx, { to: holder, value: 1n, gasPrice, gasLimit: refundGas }));
     // 服务费：费用本身 + 转账手续费，一并预留在临时钱包里（全程不动用，写完才转出）
     const svcWei = svc && svc.wei > 0n ? BigInt(svc.wei) : 0n;
-    const reserve = refundCost + (svcWei ? svcWei + refundCost : 0n);
+    const svcGas = svcWei ? await transferGas(ctx, op.address, svc.to) : 0n;
+    const svcCost = svcWei ? svcGas * gasPrice + 2n * (await l1FeeOf(ctx, { to: svc.to, value: 1n, gasPrice, gasLimit: svcGas })) : 0n;
+    const reserve = refundCost + (svcWei ? svcWei + svcCost : 0n);
     const need = (plan.costWei * 13n) / 10n + reserve;
     const bal = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
     if (bal < need) {
@@ -534,7 +551,7 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
     if (svcWei && result.completed && !signal?.aborted) {
       try {
         onEvent({ t: 'fee', to: svc.to, amount: svcWei });
-        const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: getAddress(svc.to), value: svcWei, gasPrice, gasLimit: 21_000n });
+        const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: getAddress(svc.to), value: svcWei, gasPrice, gasLimit: svcGas });
         const hash = Transaction.from(raw).hash;
         try { await ctx.rpc.call('eth_sendRawTransaction', [raw]); }
         catch (e) { if (!/already known|known transaction/i.test(String(e.message))) throw e; }
@@ -549,7 +566,7 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
     try { e.uploadResult = result; } catch {} // 调用方据此累计多轮（续传）的充值与交易数
     throw e;
   } finally {
-    // 6) 退款：余额 − (21000×gasPrice + 2×L1 费) 转回主钱包；不够付手续费就直接删钥匙（TapeCode 同款）。
+    // 6) 退款：余额 − (转账 gas×gasPrice + 2×L1 费) 转回主钱包；不够付手续费就直接删钥匙（TapeCode 同款）。
     //    出错且 refundOnError=false 时不退：余额与授权留给「继续上传」
     if (!failed || refundOnError) {
       try {
@@ -577,11 +594,12 @@ export async function refundOperator({ ctx, keys, to, onEvent = () => {} }) {
   const op = new Wallet(pk);
   const gasPrice = await gasPriceOf(ctx);
   const bal = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
-  const l1 = await l1FeeOf(ctx, { to, value: bal, gasPrice, gasLimit: 21_000 });
-  const cost = 21_000n * gasPrice + 2n * l1;
+  const gasLimit = await transferGas(ctx, op.address, to);
+  const l1 = await l1FeeOf(ctx, { to, value: bal, gasPrice, gasLimit });
+  const cost = gasLimit * gasPrice + 2n * l1;
   if (bal <= cost) { await keys.clear(ctx.chainId); return { refunded: 0n, cleared: true }; }
   const nonce = Number(BigInt(await ctx.rpc.call('eth_getTransactionCount', [op.address, 'pending'])));
-  const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: getAddress(to), value: bal - cost, gasPrice, gasLimit: 21_000n });
+  const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: getAddress(to), value: bal - cost, gasPrice, gasLimit });
   const hash = Transaction.from(raw).hash;
   try { await ctx.rpc.call('eth_sendRawTransaction', [raw]); }
   catch (e) { if (!/already known|known transaction/i.test(String(e.message))) throw e; }
