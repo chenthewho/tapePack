@@ -7,7 +7,7 @@
 import { getAddress } from 'ethers';
 import {
   chainContext, listContainers, resolveContainer, planUpload, uploadWithOperator,
-  refundOperator, operatorStatus, fetchBase,
+  refundOperator, operatorStatus, fetchBase, OPERATOR_TTL,
 } from '@tapepack/core/src/onchain.mjs';
 import { chainByKey } from '@tapepack/core/src/chains.mjs';
 import { refreshPrices, priceOf, priceIsLive } from './prices.js';
@@ -48,6 +48,7 @@ export const dpInitial = () => ({
   boxes: [], box: '', scanning: false, scanMsg: '', manual: '', manualErr: '', adding: false,
   planBusy: false, planMsg: '', planErr: '', plan: null, rmLeft: false,
   run: null, done: null, recover: null, notice: '',
+  left: [], leftMsg: '', // 页面打开时扫到的临时钱包余额（三条链），与自动退回结果
 });
 
 /**
@@ -114,7 +115,7 @@ export function dpController(comp) {
     const chain = fixed?.chainKey || get().chain;
     if (chain !== S.ctx.key) S.ctx = ctxOf(chain);
     const sameChain = get().chain === chain;
-    set({ ...dpInitial(), open: true, chain, fixed: !!fixed, name: project.name, boxes: sameChain ? get().boxes : [], box: fixed?.container || (sameChain ? get().box : ''), step: 0 });
+    set({ ...dpInitial(), left: get().left, leftMsg: get().leftMsg, open: true, chain, fixed: !!fixed, name: project.name, boxes: sameChain ? get().boxes : [], box: fixed?.container || (sameChain ? get().box : ''), step: 0 });
     goStep(S.conn ? 1 : 0);
     setTimeout(() => document.getElementById('deploy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
@@ -268,6 +269,8 @@ export function dpController(comp) {
     set({ step: 3, run: { status: 'run', rows, filesDone: 0, err: '', cancelling: false, amount: '' }, done: null, notice: '' });
     const upd = (id, patch) => { const r = get().run; set({ run: { ...r, rows: r.rows.map((x) => (x.id === id ? { ...x, ...patch } : x)) } }); };
     const fileRow = (path) => get().run.rows.find((x) => x.kind === 'file' && x.path === path && x.status !== 'done');
+    const touch = () => keys.setMeta(ctx.chainId, { holder: S.conn.account, at: Date.now() }); // 退款去向 + 活动时间
+    touch();
     try {
       const res = await uploadWithOperator({
         ctx, wallet: S.conn.provider, holder: S.conn.account, plan, keys, signal: S.abort.signal,
@@ -279,6 +282,7 @@ export function dpController(comp) {
           else if (e.t === 'operator:authorise') upd('auth', { status: 'sign' });
           else if (e.t === 'operator:authorised') upd('auth', { status: 'done', hash: e.hash });
           else if (e.t === 'tx') {
+            touch();
             const r = fileRow(e.path);
             if (r) upd(r.id, { status: 'run', hash: e.hash, sent: r.sent + 1 });
           } else if (e.t === 'file') {
@@ -360,18 +364,66 @@ export function dpController(comp) {
     if (!S.conn || S.busy) return;
     set({ notice: 'recovering' });
     try {
-      const r = await refundOperator({ ctx: S.ctx, keys, to: S.conn.account });
+      const r = await refundOperator({ ctx: S.ctx, keys, to: keys.getMeta(S.ctx.chainId)?.holder || S.conn.account });
       set({ notice: r.refunded ? 'recovered:' + fmtNative(r.refunded) + ' ' + S.ctx.currency : 'dust' });
     } catch (e) { set({ notice: 'recoverFail:' + (e.message || e) }); }
     checkRecover();
   }
 
 
+  // —— 页面打开时：扫三条链上留在临时钱包里的余额 ——
+  // 超过授权时长（2 小时）没再用的：直接用临时钱包把余额退回当初充值的地址（不用连接主钱包、不用确认）；
+  // 其余（刚中断、还能续传的）在页面顶部提醒，可一键退回
+  async function sweep() {
+    const left = [], msgs = [];
+    for (const k of DP_CHAINS) {
+      const c = chainByKey(k);
+      if (!keys.has(c.chainId)) continue;
+      try {
+        const ctx = ctxOf(k);
+        const st = await operatorStatus(ctx, keys);
+        if (!st) continue;
+        if (st.balance === 0n) { await keys.clear(c.chainId); continue; }
+        const meta = keys.getMeta(c.chainId) || {};
+        const stale = meta.at && Date.now() - meta.at > OPERATOR_TTL * 1000;
+        if (stale && meta.holder && !(S.busy && S.ctx.key === k)) {
+          const r = await refundOperator({ ctx, keys, to: meta.holder });
+          if (r.refunded) msgs.push({ k, amount: fmtNative(r.refunded) + ' ' + c.currency, to: short(meta.holder) });
+          continue;
+        }
+        left.push({ k, chain: c.name, amount: fmtNative(st.balance) + ' ' + c.currency, holder: meta.holder || '' });
+      } catch { /* 读不到就下次再说 */ }
+    }
+    set({ left, leftMsg: msgs.length ? JSON.stringify(msgs) : '' });
+  }
+  async function refundLeft(k) {
+    const item = get().left.find((y) => y.k === k);
+    if (!item || (S.busy && S.ctx.key === k)) return;
+    const to = item.holder || S.conn?.account;
+    if (!to) { comp.setState({ walletOpen: true }); return; } // 不知道退到哪：先连接钱包
+    set({ left: get().left.map((y) => (y.k === k ? { ...y, busy: true } : y)) });
+    try {
+      const r = await refundOperator({ ctx: ctxOf(k), keys, to });
+      const c = chainByKey(k);
+      set({ left: get().left.filter((y) => y.k !== k), leftMsg: JSON.stringify([{ k, amount: fmtNative(r.refunded) + ' ' + c.currency, to: short(to), manual: true }]) });
+    } catch (e) {
+      set({ left: get().left.map((y) => (y.k === k ? { ...y, busy: false, err: String(e.message || e) } : y)) });
+    }
+    if (get().open) checkRecover();
+  }
+
   return {
     mount() {
       watchInjected((list) => { S.list = list; comp.setState({ walletList: list.map((w) => ({ name: w.name, icon: w.icon || '' })) }); });
       restoreWalletConnect().then((c) => { if (c && !S.conn) onConnected(c); });
+      sweep();
+      // 离开页面前提醒：正在上传，或临时钱包里还留着余额
+      window.addEventListener('beforeunload', (e) => {
+        if (S.busy || get().recover || get().left.length) { e.preventDefault(); e.returnValue = ''; }
+      });
     },
+    refundLeft: (k) => () => refundLeft(k),
+    dismissLeftMsg: () => set({ leftMsg: '' }),
     connect, connectWC, disconnect, open, close, setChain, scan, addBox, goStep, toggleRm, start: () => start(false), stop, retry: () => retry(false), recover,
     pickBox: (c) => () => { if (!S.busy) { S.planSeq++; set({ box: c, plan: null }); } },
     setManual: (e) => set({ manual: e.target.value, manualErr: '' }),
@@ -398,6 +450,14 @@ export function dpVals(comp, x, act) {
   const seg = (on) => ({ bg: on ? INK : 'transparent', fg: on ? BG : INK, bd: on ? INK : LINE });
   const busy = act.busy();
   const v = { dpOpen: d.open };
+  // 页面顶部：临时钱包余额提醒 / 自动退回结果
+  v.lvOn = d.left.length > 0;
+  v.lvItems = d.left.map((y) => ({ text: x.leftText(y.amount, y.chain), btn: y.busy ? x.refunding2 : y.holder ? x.refundTo(short(y.holder)) : x.refundConnect, go: act.refundLeft(y.k), dis: !!y.busy, err: y.err || '' }));
+  v.lvHint = x.leftHint;
+  const msgs = d.leftMsg ? JSON.parse(d.leftMsg) : [];
+  v.lvMsgOn = msgs.length > 0;
+  v.lvMsg = msgs.map((m) => (m.manual ? x.leftDone(m.amount, m.to) : x.leftAuto(m.amount, m.to))).join(' ');
+  v.lvDismiss = act.dismissLeftMsg;
   if (!d.open) return v;
   const ctxName = act.chainName();
   v.dpStepper = x.dpSteps.map((label, i) => {

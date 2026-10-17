@@ -4,8 +4,11 @@
 // - 为什么还要落盘：上传中途关页面时，临时钱包里可能留有余额，下次打开要能找回。
 // - 退款成功即删除（onchain.refundOperator 调 clear）；IndexedDB / WebCrypto 不可用时退回只存内存（关页面即丢，余额小）。
 // - 兼容：旧版本留下的明文钥匙（0x…）读取后立即改存为密文。
+// - 元信息（明文，不含秘密）：当初充值的主钱包地址 holder 与最近一次活动时间 at——
+//   超过授权时长没再用时，页面打开即可把余额自动退回 holder，不用连接主钱包（见 deploy.js sweep）。
 
 const PREFIX = 'tapepack:op:';
+const META = 'tapepack:opmeta:';
 const DB = 'tapepack-keystore', STORE = 'keys', KEY_ID = 'op-wrap';
 const mem = new Map();
 const b64 = (u8) => btoa(String.fromCharCode(...u8));
@@ -67,6 +70,23 @@ export const keys = {
   },
   async clear(cid) {
     mem.delete(cid);
-    try { localStorage.removeItem(PREFIX + cid); } catch {}
+    metaMem.delete(cid);
+    try { localStorage.removeItem(PREFIX + cid); localStorage.removeItem(META + cid); } catch {}
+  },
+  /** 本链是否存有临时钥匙（不解密） */
+  has(cid) {
+    try { if (localStorage.getItem(PREFIX + cid)) return true; } catch {}
+    return mem.has(cid);
+  },
+  getMeta(cid) {
+    try { const v = localStorage.getItem(META + cid); if (v) return JSON.parse(v); } catch {}
+    return metaMem.get(cid) || null;
+  },
+  /** 合并写入元信息 { holder?, at? } */
+  setMeta(cid, patch) {
+    const m = { ...(keys.getMeta(cid) || {}), ...patch };
+    metaMem.set(cid, m);
+    try { localStorage.setItem(META + cid, JSON.stringify(m)); } catch {}
   },
 };
+const metaMem = new Map();
