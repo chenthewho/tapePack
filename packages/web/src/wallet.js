@@ -6,9 +6,12 @@ import { CHAINS } from '@tapepack/core/src/chains.mjs';
 const injected = [];
 const listeners = new Set();
 const emit = () => listeners.forEach((f) => f([...injected]));
-function add(name, provider, icon = '') {
+function add(name, provider, icon = '', legacy = false) {
   if (!provider || injected.some((x) => x.provider === provider)) return;
-  injected.push({ name, provider, icon });
+  // 有钱包按 EIP-6963 报到后，旧式入口一律去掉：window.ethereum / okxwallet 往往是同一扩展的另一个对象
+  // （按对象去不了重），而且常被币安、OKX 等抢占并自称 isMetaMask，会多出「OKX Wallet」「MetaMask」两个重复项
+  if (!legacy) for (let i = injected.length - 1; i >= 0; i--) if (injected[i].legacy) injected.splice(i, 1);
+  injected.push({ name, provider, icon, legacy });
   emit();
 }
 
@@ -19,9 +22,11 @@ export function watchInjected(onChange) {
   if (listeners.size === 1) {
     window.addEventListener('eip6963:announceProvider', (e) => add(e.detail.info.name, e.detail.provider, e.detail.info.icon));
     window.dispatchEvent(new Event('eip6963:requestProvider'));
+    // 不支持 EIP-6963 的老钱包：没有任何钱包报到时才退回 window.okxwallet / window.ethereum
     setTimeout(() => {
-      if (window.okxwallet) add('OKX Wallet', window.okxwallet);
-      if (window.ethereum) add(window.ethereum.isOkxWallet ? 'OKX Wallet' : window.ethereum.isMetaMask ? 'MetaMask' : '浏览器钱包', window.ethereum);
+      if (injected.length) return;
+      if (window.okxwallet) add('OKX Wallet', window.okxwallet, '', true);
+      if (window.ethereum) add(window.ethereum.isOkxWallet ? 'OKX Wallet' : window.ethereum.isMetaMask ? 'MetaMask' : '浏览器钱包', window.ethereum, '', true);
     }, 400);
   }
   return () => listeners.delete(onChange);
