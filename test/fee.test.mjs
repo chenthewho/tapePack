@@ -21,7 +21,7 @@ test('服务费 = 节省额 × 20%；节省额按同一 gas 价、同一估算�
   assert.ok(r.feeUsd > 0 && r.feeUsd < 2);
 });
 
-test('封顶 $2；节省不到 $0.20 免费；没有节省（产物更大）也免费', () => {
+test('封顶 $2；节省不到 $0.10 免费；没有节省（产物更大）也免费', () => {
   const big = serviceFee({ chainKey: 'bnb', gasPrice: 500n * GWEI, nativeUsd: 600, rawFiles: raw, outputs: out });
   assert.equal(big.capped, true);
   assert.ok(Math.abs(big.feeUsd - 2) < 1e-9);

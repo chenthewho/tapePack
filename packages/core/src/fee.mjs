@@ -1,5 +1,5 @@
 // 服务费：只在网页版「连接钱包上传」时收，按「这次上传帮用户省下的链上费用」计——
-//   服务费 = 节省额 × 20%，封顶 $2；节省额不到 $0.20 免费。服务费只从省下的钱里收（没省钱就不收）。
+//   服务费 = 节省额 × 20%，封顶 $2；节省额不到 $0.10 免费。服务费只从省下的钱里收（没省钱就不收）。
 //   注意：小改动的增量更新，TapePack 本身可能比只传改动的原始文件更贵（入口每次重传），此时免费。
 // 节省额 = 原样上传的估算费用 − 用 TapePack 上传的估算费用（同一条链、同一个 gas 价，同一套估算模型）：
 //   - 首次 / 整体上传：原样 = 站点全部原始文件；TapePack = 全部上链产物（不论链上已有多少，重试不重复算）
@@ -12,7 +12,7 @@ import { SPLIT_SUFFIX, BOOT_PATH } from './assemble.mjs';
 
 export const FEE_RATE_BP = 2000n;   // 20%（基点）
 export const FEE_CAP_USD = 2;       // 封顶 $2
-export const FEE_FREE_BELOW_USD = 0.2; // 节省额不到 $0.20 免费
+export const FEE_FREE_BELOW_USD = 0.1; // 节省额不到 $0.10 免费
 /** 收款地址（三条链同一个；OKX 钱包里 X Layer 显示为 XKO… 前缀，即同一地址） */
 export const FEE_TO = {
   bnb: '0x00b985276f4cd5af5022c200be761bb9c9d4d34b',

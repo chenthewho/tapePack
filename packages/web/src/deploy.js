@@ -206,7 +206,7 @@ export function dpController(comp) {
       plan.inc = inc;
       plan.outputs = outputs;
       // 服务费按本次节省额计（增量更新单独计）；没有要写的交易就不收。
-      // 封顶 $2 / 免费门槛 $0.20 按实时币价折算；取不到实时币价时本次不收（快照可能偏差数倍，宁可少收）
+      // 封顶 $2 / 免费门槛 $0.10 按实时币价折算；取不到实时币价时本次不收（快照可能偏差数倍，宁可少收）
       await refreshPrices();
       if (seq !== S.planSeq) return;
       plan.svc = plan.calls.length && S.project.rawFiles
