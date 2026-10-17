@@ -104,7 +104,8 @@ export function splitGroups(files) {
  * @param {string} template loader-template.html 原文（Node 端 fs 读，web 端 ?raw 导入）
  * @param {object[]} files 站点文件（取 index.html 的 <title>）
  * @param {Array<[string, number]>} groups [[档案名, gzip?], ...]
- * @param {{ embed?: Uint8Array[], minify?: (code: string) => Promise<string>, title?: string }} [opts]
+ * @param {{ embed?: Uint8Array[], minify?: (code: string) => Promise<string>, title?: string, worker?: boolean }} [opts]
+ *   worker：强制保留/剥离 Worker 支持；缺省按站点脚本自动判断
  */
 export function renderLoaderHtml(template, files, groups, opts = {}) {
   let tpl = template;
@@ -118,12 +119,23 @@ export function renderLoaderHtml(template, files, groups, opts = {}) {
     const parts = groups.map(([name, gz], i) => JSON.stringify([name, gz, toBase64(opts.embed[i])]));
     embed = '[' + parts.join(',') + ']';
   }
+  // Worker/import.meta 支持按需保留：站点脚本（含 HTML 内联）用到才带，否则剥离省上链字节
+  const needWorker = opts.worker ?? usesWorker(files);
+  tpl = needWorker
+    ? tpl.replace(/\/\*(TPK_WORKER\{|\}TPK_WORKER)\*\//g, '')
+    : tpl.replace(/\/\*TPK_WORKER\{\*\/[\s\S]*?\/\*\}TPK_WORKER\*\//g, '');
   tpl = tpl.replace(/__TPK_GROUPS__/g, JSON.stringify(groups.length ? groups : [['g0.tpk', 1]]));
   tpl = tpl.replace(/__TPK_EMBED__/g, embed);
 
   if (!opts.minify) return tpl;
   // 最小化：内联脚本过压缩器，HTML 骨架去过注释/空白
   return opts.minify(tpl);
+}
+
+/** 站点脚本是否用到 Worker 或 import.meta.url（loader 需对应垫片） */
+export function usesWorker(files) {
+  const td = new TextDecoder();
+  return files.some((f) => /\.(m?js|html?)$/i.test(f.path) && /\bimport\.meta\.url\b|\bWorker\s*\(/.test(td.decode(f.bytes)));
 }
 
 function toBase64(u8) {

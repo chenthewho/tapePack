@@ -66,6 +66,31 @@
     return [t, o];
   }
 
+  /*TPK_WORKER{*/
+  // Worker 内垫片（toString 后注入 worker 源头部，须自包含）：B=worker 虚拟地址，D=站点根，M=路径→blob
+  function workerShim(B, D, M) {
+    var hit = function (raw) {
+      try {
+        var u = new URL(String(raw), B);
+        var p = u.href.indexOf(D) === 0 ? u.href.slice(D.length) : decodeURIComponent(u.pathname).replace(/^\/+/, '');
+        return M[p.split(/[?#]/)[0]] || null;
+      } catch (e) { return null; }
+    };
+    var of = self.fetch.bind(self);
+    self.fetch = function (input, init) {
+      var raw = typeof input === 'string' || input instanceof URL ? String(input) : input && input.url;
+      var b = raw && hit(raw);
+      return b ? of(b) : of(input, init);
+    };
+    if (typeof self.importScripts === 'function') {
+      var oi = self.importScripts;
+      self.importScripts = function () {
+        return oi.apply(self, Array.prototype.map.call(arguments, function (a) { return hit(a) || a; }));
+      };
+    }
+  }
+  /*}TPK_WORKER*/
+
   var boot = function () {
     // 1) 取档案组（内嵌模式直接解码 base64，否则经外壳 fetch）
     var files = new Map(); // path -> Blob
@@ -190,12 +215,42 @@
           });
         });
       }
+      var jsBlobs = new Map();
       var url = function (p) {
-        var b = files.has(p) ? (cssBlobs.get(p) || files.get(p)) : null;
+        var b = files.has(p) ? (cssBlobs.get(p) || jsBlobs.get(p) || files.get(p)) : null;
         return b ? URL.createObjectURL(b) : null;
       };
       // 先把所有 CSS 处理完（@import 递归），再做 DOM 改写
       await Promise.all([...files.keys()].filter(function (p) { return /\.css$/i.test(p); }).map(ensureCss));
+
+      // 以下 Worker/import.meta 支持仅在站点 JS 用到时由打包器保留（否则剥离，省 ~1.3KB 上链字节）
+      /*TPK_WORKER{*/
+      // JS 预处理：blob 模块里 import.meta.url 是 blob 地址，无法作相对基准
+      // （new URL('./w.js', import.meta.url) 直接抛错）→ 替换为该文件在站点下的虚拟地址
+      function vurl(p) { try { return new URL(p, baseDir || document.baseURI).href; } catch (e) { return p; } }
+      function ensureJs(p) {
+        return files.get(p).text().then(function (t) {
+          if (t.indexOf('import.meta.url') < 0) return;
+          jsBlobs.set(p, new Blob([t.replace(/\bimport\.meta\.url\b/g, JSON.stringify(vurl(p)))], { type: typeOf(p) }));
+        });
+      }
+      await Promise.all([...files.keys()].filter(function (p) { return /\.m?js$/i.test(p); }).map(ensureJs));
+
+      // Worker 拦截：包内脚本以 blob 启动，并前置垫片把 worker 内的 fetch/importScripts
+      // 按 worker 的虚拟地址解析回档案（blob worker 里相对路径本会落空）
+      var OW = window.Worker, wmap = null;
+      if (OW) {
+        var TW = function (u, opts) {
+          var p = u != null && toPath(u instanceof URL ? u.href : String(u));
+          if (!p) return new OW(u, opts);
+          if (!wmap) { wmap = {}; files.forEach(function (b, k) { wmap[k] = url(k); }); }
+          var pre = '(' + workerShim.toString() + ')(' + JSON.stringify(vurl(p)) + ',' + JSON.stringify(baseDir) + ',' + JSON.stringify(wmap) + ');\n';
+          return new OW(URL.createObjectURL(new Blob([pre, jsBlobs.get(p) || files.get(p)], { type: 'text/javascript' })), opts);
+        };
+        TW.prototype = OW.prototype;
+        window.Worker = TW;
+      }
+      /*}TPK_WORKER*/
 
       // CSS url()/url('') 改写到 blob（仅用于内联 <style>；<link> 的文件走 ensureCss）
       function cssFix(text) {

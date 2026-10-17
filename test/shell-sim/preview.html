@@ -13,7 +13,7 @@
 <body>
 <h3 id="title" style="margin:0 0 8px"></h3>
 <div id="status">加载中…</div>
-<iframe id="f" sandbox="allow-scripts" src="/viewer/frame.html"></iframe>
+<iframe id="f" sandbox="allow-scripts"></iframe>
 <script type="module">
 // 通用产物预览：与 sim.html 同机制（复用未修改的参考 frame.html + hp-need 协议），
 // 但不做站点特定断言——只渲染并上报状态/标题/CSP 违规，供基准测试截图。
@@ -56,6 +56,8 @@ addEventListener('message', (ev) => {
     window.__preview.external.push(m.url);
   }
 });
+// 监听就绪后再加载沙盒：否则大档案（tool 站 9MB）还在下载时 hp-ready 已发出、无人接收
+f.src = '/viewer/frame.html';
 </script>
 </body>
 </html>

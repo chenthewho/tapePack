@@ -30,7 +30,7 @@
 | spa | 通过（计算台运行，结果输出正常） | ![spa](benchmark-shots/spa.png) |
 | media | 通过（14 图全部加载） | ![media](benchmark-shots/media.png) |
 | media-lossy | 通过（视觉与无损档无明显差异，q82 WebP） | ![media-lossy](benchmark-shots/media-lossy.png) |
-| tool | 页面渲染通过；**Worker 交互为已知限制**（见下） | ![tool](benchmark-shots/tool.png) |
+| tool | 通过（点「计算」：Worker 从档案取回分片拼合的 9,449,529B wasm，字节数精确） | ![tool](benchmark-shots/tool.png) |
 | docs | 通过（10 页导航） | ![docs](benchmark-shots/docs.png) |
 
 ## 本轮基准暴露并修复的问题
@@ -39,9 +39,21 @@
 2. **晚注入场景 DOM 生命周期事件缺失**：预览沙盒/直开模式下文档早已 `complete`，站点脚本注册的 `DOMContentLoaded`/`load` 监听器永不触发（SPA 白屏）。loader 现在在此场景补发合成事件，正常加载流程不受影响。
 3. **有损档候补逻辑缺陷**：旧逻辑只在原生重编码失败时才尝试 WebP，高熵图片全部漏过。改为多候选取最小（PNG 重编码 / mozjpeg / WebP 谁小用谁）。
 
+## Worker 支持（基准后补）
+
+原限制：blob 模块里 `import.meta.url` 为 blob 地址，`new Worker(new URL('../w.js', import.meta.url))` 直接抛错；建起的 blob Worker 内 `fetch('./x.wasm')` 也命中不了档案。现方案（loader 内）：
+
+1. **`import.meta.url` 改写**：包内 JS 中的 `import.meta.url` 替换为该文件的站点虚拟地址（沙盒下 `https://site.tape.invalid/app/main.js`），相对 URL 照常解析。
+2. **`Worker` 构造拦截**：命中档案的脚本以 blob 启动，头部注入垫片——按 worker 的虚拟地址把 `fetch` / `importScripts` 映射回档案 blob（含分片拼回的大文件）。未命中的地址原样交给原生 Worker。
+3. **按需打包**：仅当站点脚本（含 HTML 内联）出现 `Worker(` 或 `import.meta.url` 时保留这段（~1.3KB）；其余站点 loader 不变（+20B）。
+
+真实 TapeKit 沙盒（不透明来源 + CSP `worker-src blob:`）下 tool 站交互通过；sim 双模式 13/13 不变。
+
+另修：`preview.html` 原先在下载完全部档案后才挂 `message` 监听，大档案站点（tool 9MB）的 `hp-ready` 会先发出而丢失，导致沙盒白屏；改为监听就绪后再加载沙盒。
+
 ## 已知限制（后续工作）
 
-- **Worker 内的包内相对路径**：blob 模块里 `import.meta.url` 为 blob 地址，`new Worker(new URL(...))` 相对解析失败；即使建起 Worker，其内部的 `fetch('./x.wasm')` 也无法命中档案。计划：Worker 构造拦截 + 依赖资源以 `data:` 内联进 worker 源（或引导 esbuild worker 打包）。**当前建议**：把 Worker 依赖在构建期内联（esbuild `worker` 入口打包），或 Worker 逻辑退回主线程。
+- **Worker 剩余边界**：module worker / 主线程模块中的**静态相对 import**（`import './x.js'`）在 blob 基址下仍无法解析（bundler 产物通常单文件，影响小）；`SharedWorker`、Worker 内再起 Worker、Worker 内 `XMLHttpRequest` 未覆盖。
 - loader 固定成本 ~7.3KB：对 landing 这类小站占比明显（目标 ≤3KB，手写压缩待做）。
 - 单文件 >8.4MB 走分片，但整站仍受 32MB 内存量上限（loadSite）约束。
 
