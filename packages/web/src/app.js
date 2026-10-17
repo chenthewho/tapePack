@@ -4,6 +4,7 @@ import { DCLogic, mount } from './dc.js';
 import { wbInitial, wbController, wbVals, guardWindowDrop } from './workbench.js';
 import { adInitial, adController, adVals } from './addr.js';
 import { dpInitial, dpController, dpVals } from './deploy.js';
+import { refreshPrices, onPrices } from './prices.js';
 
 export class Component extends DCLogic {
   constructor(props) {
@@ -156,8 +157,10 @@ export class Component extends DCLogic {
       feeRaw: '原样上传（不用 TapePack）', feeRawDelta: (n) => '原样上传变化的 ' + n + ' 个文件', feePacked: '用 TapePack 上传', feePackedDelta: '用 TapePack 只传增量',
       feeSaved: '本次节省', feeLine: (cap, min) => '服务费 = 节省额 × 20%（封顶 $' + cap + '，节省不到 $' + min.toFixed(2) + ' 免费）',
       feeFree: '免费', feeCapped: '已封顶', feeChain: '链上费用（交易计划合计）', feeTotal: '预估合计',
-      feeNote: (to) => '服务费并入「给临时钱包充值」那一笔，不增加签名；全部文件写完后由临时钱包转给 ' + to + '，可在区块浏览器查到。上传中断或停止不收取。费用为估算，币价按快照折算。',
+      feeNote: (to) => '服务费并入「给临时钱包充值」那一笔，不增加签名；全部文件写完后由临时钱包转给 ' + to + '，可在区块浏览器查到。上传中断或停止不收取。费用为估算。',
       feeNoteFree: '本次节省不到 $0.20，不收服务费。费用为估算，以实际交易为准。',
+      feeNoteWaived: '没有取到实时币价，本次不收服务费。',
+      priceLive: (c, p) => c + ' 实时价 ' + p + '（CoinGecko）。', priceSnapshot: (c, p) => c + ' 按快照价 ' + p + ' 折算（未取到实时价，美元金额仅供参考）。',
       feeHint: '连接钱包上传时，按本次节省额的 20% 收服务费（封顶 $2，节省不到 $0.20 免费）；没省钱就不收。',
       rowSvc: (a) => '服务费 ' + a, svcWait: '全部文件写完后收取', svcSending: '转给收款地址…', svcNot: '未收取', svcFailed: '转账未成功，未收取（随余额一起退回）',
       sumSvc: '服务费', doneFee: '其中服务费', feeCheckFail: '服务费核对未通过（收款地址或金额异常），已停止，请刷新页面后重试。',
@@ -288,8 +291,10 @@ export class Component extends DCLogic {
       feeRaw: 'Uploading as-is (without TapePack)', feeRawDelta: (n) => 'Uploading the ' + n + ' changed files as-is', feePacked: 'Uploading with TapePack', feePackedDelta: 'TapePack delta only',
       feeSaved: 'You save', feeLine: (cap, min) => 'Service fee = 20% of savings (max $' + cap + ', free under $' + min.toFixed(2) + ' saved)',
       feeFree: 'Free', feeCapped: 'capped', feeChain: 'On-chain fees (plan total)', feeTotal: 'Estimated total',
-      feeNote: (to) => 'The fee is included in the “fund temporary wallet” confirmation — no extra signature. After every file is written, the temporary wallet sends it to ' + to + ', visible on the block explorer. Nothing is charged if the upload is interrupted or stopped. Estimates use snapshot token prices.',
+      feeNote: (to) => 'The fee is included in the “fund temporary wallet” confirmation — no extra signature. After every file is written, the temporary wallet sends it to ' + to + ', visible on the block explorer. Nothing is charged if the upload is interrupted or stopped. Figures are estimates.',
       feeNoteFree: 'This upload saves under $0.20, so there is no service fee. Estimates only; actual transactions may vary.',
+      feeNoteWaived: 'Couldn’t get a live token price, so no service fee is charged this time.',
+      priceLive: (c, p) => c + ' live price ' + p + ' (CoinGecko).', priceSnapshot: (c, p) => c + ' converted at snapshot price ' + p + ' (no live price; USD figures are indicative only).',
       feeHint: 'Uploading via your wallet charges 20% of the savings as a service fee (max $2, free under $0.20 saved) — no savings, no fee.',
       rowSvc: (a) => 'Service fee ' + a, svcWait: 'Charged after all files are written', svcSending: 'Sending to the fee address…', svcNot: 'Not charged', svcFailed: 'Transfer failed — not charged (returned with the balance)',
       sumSvc: 'Service fee', doneFee: 'Service fee', feeCheckFail: 'Service fee check failed (unexpected address or amount). Stopped — reload the page and try again.',
@@ -338,6 +343,9 @@ export class Component extends DCLogic {
   componentDidMount() {
     guardWindowDrop();
     this._dp.mount();
+    // 实时币价：拿到后重算页面上的美元金额
+    onPrices(() => this.forceUpdate());
+    refreshPrices();
     // ?e2e=1：自动用示例站点跑一遍压缩，结果写到 window.__tapepackE2E（自动化检查用）
     if (new URLSearchParams(location.search).get('e2e')) this._wb.demo().then(() => this.state.wb.phase === 'analyzed' && this._wb.pack());
     try { document.documentElement.lang = this.state.lang === 'en' ? 'en' : 'zh-CN'; } catch (err) {}

@@ -9,7 +9,8 @@ import {
   chainContext, listContainers, resolveContainer, planUpload, uploadWithOperator,
   refundOperator, operatorStatus, fetchBase,
 } from '@tapepack/core/src/onchain.mjs';
-import { chainByKey, nativeUsdOf } from '@tapepack/core/src/chains.mjs';
+import { chainByKey } from '@tapepack/core/src/chains.mjs';
+import { refreshPrices, priceOf, priceIsLive } from './prices.js';
 import { serviceFee, FEE_CAP_USD, FEE_FREE_BELOW_USD, FEE_TO } from '@tapepack/core/src/fee.mjs';
 import { keys } from './keystore.js';
 import { assembleIncremental } from './pipeline.js';
@@ -24,7 +25,7 @@ export function fmtNative(wei) {
   if (!v) return '0';
   return v < 0.001 ? String(Number(v.toPrecision(2))) : String(Number(v.toFixed(5)));
 }
-const usdOf = (key, wei) => (Number(wei) / 1e18) * nativeUsdOf(chainByKey(key));
+const usdOf = (key, wei) => (Number(wei) / 1e18) * priceOf(key); // 实时币价（prices.js）
 /** 站点名 → 官方网关地址（1.2.344.tape → https://1-2-344.tapekit.org/） */
 export const gatewayUrl = (name) => 'https://' + String(name).replace(/\.tape$/i, '').replace(/\./g, '-') + '.tapekit.org/';
 
@@ -201,10 +202,14 @@ export function dpController(comp) {
       if (seq !== S.planSeq) return;
       plan.inc = inc;
       plan.outputs = outputs;
-      // 服务费按本次节省额计（增量更新单独计）；没有要写的交易就不收
+      // 服务费按本次节省额计（增量更新单独计）；没有要写的交易就不收。
+      // 封顶 $2 / 免费门槛 $0.20 按实时币价折算；取不到实时币价时本次不收（快照可能偏差数倍，宁可少收）
+      await refreshPrices();
+      if (seq !== S.planSeq) return;
       plan.svc = plan.calls.length && S.project.rawFiles
-        ? serviceFee({ chainKey: ctx.key, gasPrice: plan.gasPrice, nativeUsd: nativeUsdOf(chainByKey(ctx.key)), rawFiles: S.project.rawFiles, outputs, inc })
+        ? serviceFee({ chainKey: ctx.key, gasPrice: plan.gasPrice, nativeUsd: priceOf(ctx.key), rawFiles: S.project.rawFiles, outputs, inc })
         : null;
+      if (plan.svc && !priceIsLive(ctx.key)) plan.svc = { ...plan.svc, feeWei: 0n, feeUsd: 0, free: true, capped: false, waived: true };
       S.plan = plan;
       set({ planBusy: false, planMsg: '', plan: viewOf(plan, ctx) });
     } catch (e) {
@@ -230,7 +235,8 @@ export function dpController(comp) {
       inc: p.inc ? { mode: p.inc.mode, reason: p.inc.reason || '', changed: p.inc.stats?.changed?.length || 0, removed: p.inc.stats?.removed?.length || 0, delta: p.inc.stats?.delta || 0 } : null,
       fee: f ? {
         mode: f.mode, rawCount: f.rawCount, rawUsd: usdOf(ctx.key, f.rawGas * gp), packedUsd: usdOf(ctx.key, f.packedGas * gp), savedUsd: f.savedUsd,
-        feeUsd: f.feeUsd, feeNative: fmtNative(f.feeWei) + ' ' + ctx.currency, free: f.free, capped: f.capped, to: f.to,
+        feeUsd: f.feeUsd, feeNative: fmtNative(f.feeWei) + ' ' + ctx.currency, free: f.free, capped: f.capped, to: f.to, waived: !!f.waived,
+        price: priceOf(ctx.key), priceLive: priceIsLive(ctx.key), currency: ctx.currency,
       } : null,
       fallback: p.fallbackChange ? p.fallbackChange.to : '',
     };
@@ -243,7 +249,7 @@ export function dpController(comp) {
     const plan = S.plan, ctx = S.ctx;
     // 审计 #4：签名前再核对服务费——收款地址必须是本链的固定地址，金额不超过封顶，否则中止
     if (plan.svc && plan.svc.feeWei > 0n) {
-      const capWei = BigInt(Math.floor((FEE_CAP_USD / nativeUsdOf(chainByKey(ctx.key))) * 1e18));
+      const capWei = BigInt(Math.floor((FEE_CAP_USD / priceOf(ctx.key)) * 1e18));
       if (getAddress(plan.svc.to) !== getAddress(FEE_TO[ctx.key]) || plan.svc.feeWei > capWei) { set({ planErr: 'feeCheck' }); return; }
     }
     S.busy = true; S.abort = new AbortController();
@@ -456,7 +462,7 @@ export function dpVals(comp, x, act) {
         { k: x.feeChain, val: '≈ ' + fmtUsd(p.usd) },
         { k: x.feeTotal, val: '≈ ' + fmtUsd(p.usd + (f.free ? 0 : f.feeUsd)), strong: true },
       ].map((r) => ({ ...r, w: r.strong ? '700' : '400' }));
-      v.dpFeeNote = f.free ? x.feeNoteFree : x.feeNote(getAddress(f.to));
+      v.dpFeeNote = (f.waived ? x.feeNoteWaived : f.free ? x.feeNoteFree : x.feeNote(getAddress(f.to))) + ' ' + (f.priceLive ? x.priceLive(f.currency, fmtUsd(f.price)) : x.priceSnapshot(f.currency, fmtUsd(f.price)));
       v.dpFeeMode = f.mode === 'delta' ? x.feeModeDelta : x.feeModeFull;
     }
     v.dpPlanNote = notes.join(' ');

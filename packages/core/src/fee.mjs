@@ -5,7 +5,7 @@
 //   - 首次 / 整体上传：原样 = 站点全部原始文件；TapePack = 全部上链产物（不论链上已有多少，重试不重复算）
 //   - 增量更新（单独收费）：原样 = 变化文件的原始版本；TapePack = 增量卷 + 入口
 // 收取方式：并进「给临时钱包充值」那一笔，全部文件写完后由临时钱包转给收款地址（不增加签名）；
-// 中断 / 停止不收。美元换算用链表里的币价快照（chains.mjs），与页面上其他估算一致。
+// 中断 / 停止不收。nativeUsd 由调用方传入：网页版用实时币价（web/src/prices.js），取不到实时价时不收。
 
 import { estimateGasForFiles } from './estimate.mjs';
 import { SPLIT_SUFFIX, BOOT_PATH } from './assemble.mjs';

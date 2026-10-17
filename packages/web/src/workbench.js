@@ -5,7 +5,8 @@ import { readZip, readFileList, readDropped, packWeb, outputsToZip } from './pip
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { usesWorker } from '@tapepack/core/src/assemble.mjs';
 import { estimateGasForFiles, fetchGasPriceGwei, chainCost } from '@tapepack/core/src/estimate.mjs';
-import { CHAINS, nativeUsdOf } from '@tapepack/core/src/chains.mjs';
+import { CHAINS } from '@tapepack/core/src/chains.mjs';
+import { refreshPrices, priceOf } from './prices.js';
 
 // 输入上限 64 MB：浏览器内处理（文件、esbuild、档案同时在内存里），与 CLI readSite 默认一致。
 // 32 MB 是 TapeKit 预览查看器的整站预读上限（loadSite 默认 32 MB / 2,000 文件），按上链产物算：
@@ -38,8 +39,9 @@ function chainPrices() {
 }
 /** 一组上链文件在三链上的费用（L1 数据费未计，L2 上占比极小） */
 export async function costRows(files) {
+  await refreshPrices(); // 币价实时（取不到时用快照）
   const est = estimateGasForFiles(files.map((f) => ({ path: f.path, bytes: f.bytes })));
-  return (await chainPrices()).map((p) => (p.error ? { chain: p.chain.key, error: p.error } : chainCost(p.chain, est, { gasPriceGwei: p.gasPriceGwei, nativeUsd: nativeUsdOf(p.chain) })));
+  return (await chainPrices()).map((p) => (p.error ? { chain: p.chain.key, error: p.error } : chainCost(p.chain, est, { gasPriceGwei: p.gasPriceGwei, nativeUsd: priceOf(p.chain.key) })));
 }
 
 export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], error: '', big: null, stages: [], cur: 0, res: null, showArt: false, tcHint: false, showAll: false });
