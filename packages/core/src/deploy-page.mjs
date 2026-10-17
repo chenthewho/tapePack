@@ -40,6 +40,7 @@ h2{font-size:17px;margin-top:26px}
 <tr><td>站点名（可选）</td><td><input id="siteName" placeholder="如 1.2.344（仅展示用）"></td></tr>
 </table>
 <button id="plan">1. 计算调用清单</button>
+<select id="wallet" title="检测到的钱包"><option value="">（检测钱包中…）</option></select>
 <button id="connect" disabled>2. 连接钱包并切链</button>
 <button id="run" disabled>3. 全部部署（逐笔签名）</button>
 <button id="verify" disabled>4. 读链复核</button>
@@ -125,10 +126,40 @@ $('plan').onclick = async () => {
   $('connect').disabled = false;
 };
 
-const rpc = (m, p) => window.ethereum.request({ method: m, params: p });
+// —— 钱包发现：EIP-6963（多钱包并存时各自声明）+ 旧式注入（window.ethereum / window.okxwallet）——
+// 注意：钱包扩展默认不注入 file:// 页面，需经 http://localhost 打开（tapepack serve-deploy）
+const WALLETS = [];
+function addWallet(name, provider) {
+  if (!provider || WALLETS.some((x) => x.provider === provider)) return;
+  WALLETS.push({ name, provider });
+  const sel = $('wallet');
+  sel.innerHTML = WALLETS.map((x, i) => '<option value="' + i + '">' + x.name.replace(/[<&"]/g, '') + '</option>').join('');
+}
+window.addEventListener('eip6963:announceProvider', (e) => addWallet(e.detail.info.name, e.detail.provider));
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+function legacyWallets() {
+  if (window.okxwallet) addWallet('OKX Wallet', window.okxwallet);
+  if (window.ethereum) addWallet(window.ethereum.isOkxWallet ? 'OKX Wallet' : window.ethereum.isMetaMask ? 'MetaMask' : '浏览器钱包', window.ethereum);
+}
+setTimeout(() => {
+  legacyWallets();
+  if (!WALLETS.length) {
+    $('wallet').innerHTML = '<option value="">未检测到钱包</option>';
+    if (location.protocol === 'file:') log('提示：页面以 file:// 打开，钱包扩展默认不注入本地文件。请运行 tapepack serve-deploy 后用 http://localhost 打开。', 'warn');
+  }
+}, 600);
+let provider = null;
+const rpc = (m, p) => provider.request({ method: m, params: p });
 
 $('connect').onclick = async () => {
-  if (!window.ethereum) { log('未检测到浏览器钱包。', 'bad'); return; }
+  legacyWallets();
+  provider = (WALLETS[Number($('wallet').value)] || WALLETS[0] || {}).provider || null;
+  if (!provider) {
+    log(location.protocol === 'file:'
+      ? '未检测到浏览器钱包：页面以 file:// 打开，钱包扩展默认不注入本地文件。请运行 tapepack serve-deploy 后用 http://localhost 打开（或在扩展设置里允许访问文件网址）。'
+      : '未检测到浏览器钱包：确认扩展已启用、已解锁，并刷新本页。', 'bad');
+    return;
+  }
   try {
     [account] = await rpc('eth_requestAccounts', []);
     log('已连接 ' + account);

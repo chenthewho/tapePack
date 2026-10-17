@@ -5,6 +5,7 @@
 //   node cli.mjs plan <outDir> --container 0x...
 //   node cli.mjs inspect <链上名字|容器地址>
 //   node cli.mjs diff <outDir> --site <链上名字|容器地址>
+//   node cli.mjs serve-deploy <outDir> [--port 8130]   # 本机 http 打开部署页（钱包不注入 file://）
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -83,6 +84,17 @@ if (cmd === 'pack' && a && b) {
     siteName: arg('--site') || '',
   });
   console.log(JSON.stringify(r));
+} else if (cmd === 'serve-deploy' && a) {
+  // 钱包扩展默认不注入 file:// 页面 → 本机 http 提供 deploy.html（仅监听 127.0.0.1）
+  const page = path.join(a, 'deploy.html');
+  if (!fs.existsSync(page)) throw new Error(`no deploy.html in ${a} (run deploy-page first)`);
+  const http = await import('node:http');
+  const port = Number(arg('--port') || 8130);
+  http.createServer((req, res) => {
+    if (req.url !== '/' && !req.url.startsWith('/deploy.html')) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(fs.readFileSync(page));
+  }).listen(port, '127.0.0.1', () => console.log(`deploy page: http://localhost:${port}/`));
 } else if (cmd === 'deploy' && a) {
   const container = arg('--container');
   if (!container) throw new Error('--container required');
@@ -99,5 +111,5 @@ if (cmd === 'pack' && a && b) {
   });
   console.log(JSON.stringify(r, null, 2));
 } else {
-  console.log('usage: cli.mjs pack|estimate|plan|inspect|diff|deploy-page|deploy ...');
+  console.log('usage: cli.mjs pack|estimate|plan|inspect|diff|deploy-page|serve-deploy|deploy ...');
 }

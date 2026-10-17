@@ -24,7 +24,7 @@ node packages/core/src/cli.mjs deploy-page test/out-fixture \
 
 ## 你执行部署（约 2 分钟）
 
-1. 浏览器打开 `deploy.html`（需联网，任意静态页都能跑）。
+1. 运行 `node packages/core/src/cli.mjs serve-deploy test/out-fixture`，在**装有钱包扩展的浏览器**里打开 http://localhost:8130/（钱包扩展默认不注入 `file://` 页面；Claude 应用内置浏览器没有扩展）。页面支持 EIP-6963，多钱包并存时可下拉选择。
 2. 点 **「1. 连接钱包并切到 X Layer」**——钱包会请求授权并自动切链（没加过 X Layer 会提示添加）。
 3. 点 **「2. 全部部署（逐笔签名）」**——共 4 笔交易（3 个 putFile + 1 个 setFallback），逐笔确认。**中途断了没关系**：进度记在页面 localStorage，重开页面再点一次，已完成的笔自动跳过。
 4. 点 **「3. 读链复核」**——逐文件比对链上 SHA-256，全部通过即部署完成。
