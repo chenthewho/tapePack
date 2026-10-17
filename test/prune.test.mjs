@@ -47,3 +47,28 @@ test('无 html 根时全剔除（防呆：pack 会在更早处拦住无 index �
   const { kept } = pruneUnreferenced([f('a.js', 'x'), f('README.md', 'y')]);
   assert.equal(kept.length, 0);
 });
+
+test('动态路径：模板字符串 ${…} 当通配符、拼接用的文件名后缀片段 → 匹配的文件都保留（宁多留）', () => {
+  const site = [
+    f('index.html', '<html><head><script type="module" src="shared.js"></script></head><body></body></html>'),
+    // 1.2.346 实例：整段 HTML 写在模板字符串里，图片地址按主题名拼出来
+    f('shared.js', "import './lang.js'; export const img = (base, design) => `<img src=\"${base}/${design}-1536.webp\" srcset=\"${base}/${design}-768.webp 768w, ${base}/${design}-1536.webp 1536w\">`; export const plain = `icons/logo.svg`;"),
+    f('lang.js', "export const load = (l) => fetch('i18n/' + l + '.json');"),
+    f('ui/assets/warm-1536.webp', 'x'), f('ui/assets/warm-768.webp', 'x'), f('ui/assets/neon-1536.webp', 'x'),
+    f('ui/assets/warm-320.png', 'x'),             // 模板没提到的尺寸 / 格式 → 剪
+    f('icons/logo.svg', '<svg/>'),                  // 无 ${} 的模板字符串照常解析
+    f('i18n/zh.json', '{}'), f('i18n/en.json', '{}'), // fetch('i18n/' + l + '.json') 的后缀片段 '.json'
+    f('README.md', '# x'),
+    f('orphan.js', 'export {}'),                     // 没人引用 → 剪
+  ];
+  const { dropped } = pruneUnreferenced(site);
+  assert.deepEqual(dropped.map((d) => d.path).sort(), ['README.md', 'orphan.js', 'ui/assets/warm-320.png']);
+});
+
+test('动态路径不过度放宽：没有扩展名的模板片段（${url}、${dir}/${name}）不当通配符', () => {
+  const site = [
+    f('index.html', '<script>const go = (u, d, n) => fetch(`${u}`) || fetch(`${d}/${n}`);</script>'),
+    f('img/a.png', 'x'), f('data/b.json', '{}'),
+  ];
+  assert.deepEqual(pruneUnreferenced(site).dropped.map((d) => d.path).sort(), ['data/b.json', 'img/a.png']);
+});

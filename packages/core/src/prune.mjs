@@ -5,9 +5,13 @@
 //   1) 所有 *.html 都是根（多页站点的每个页面都会被直接访问）；
 //   2) HTML：src/href/poster/data/srcset 属性、内联 <style> 的 url()/@import；
 //   3) CSS：url() 与 @import 递归；
-//   4) JS：全部字符串字面量里出现的路径（覆盖 import/fetch/new Worker/new URL/wasm 实例化）；
-//   5) 约定保留：根 favicon.ico / robots.txt（浏览器会自动请求，静态扫描看不到）。
-// 动态拼接的路径（fetch(lang + '.json')）扫不到——报告里明列剔除项，可用 --no-prune 关闭。
+//   4) JS：全部字符串字面量里出现的路径（覆盖 import/fetch/new Worker/new URL/wasm 实例化），
+//      含反引号模板字符串；
+//   5) 动态路径（宁多留）：模板字符串里带扩展名的路径片段，${…} 当通配符匹配
+//      （`${base}/${id}-1536.webp` → 保留所有 …/…-1536.webp）；拼接用的文件名后缀片段
+//      （'-1536.webp'、'.json'，即 fetch(lang + '.json')）→ 保留所有以它结尾的文件；
+//   6) 约定保留：根 favicon.ico / robots.txt（浏览器会自动请求，静态扫描看不到）。
+// 更隐蔽的动态路径仍可能扫不到——报告里明列剔除项，网页版可勾选保留，CLI 可用 --no-prune 关闭。
 
 const dec = new TextDecoder();
 
@@ -36,6 +40,40 @@ export function pruneUnreferenced(files) {
   const cssUrlRe = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"]+))\s*\)/gi;
   const importRe = /@import\s+(?:"([^"]+)"|'([^']+)')/gi;
   const strRe = /(["'])((?:\\.|(?!\1)[^\\\n])*)\1/g;
+  // 反引号模板字符串（${…} 内允许一层花括号）
+  const tplRe = /`((?:\\[\s\S]|\$\{(?:[^{}]|\{[^{}]*\})*\}|[^`\\$]|\$(?!\{))*)`/g;
+  const holeRe = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;
+  const HOLE = '\u0000';
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const EXT_END = /\.[a-z0-9]{1,8}$/i;
+  /** 按规则保留所有匹配的文件（动态路径） */
+  const keepWhere = (test) => { for (const f of files) if (!keep.has(f.path) && test(f.path)) { keep.add(f.path); queue.push(f.path); } };
+
+  /** 一个字符串片段：完整路径照常解析；拼接用的文件名后缀（-1536.webp / .json）保留所有以它结尾的文件 */
+  function strPiece(s, addAnyBase) {
+    if (!s || s.length > 512) return;
+    addAnyBase(s);
+    if (/^[-_.][\w.-]*$/.test(s) && EXT_END.test(s) && s.length >= 4) keepWhere((p) => p.toLowerCase().endsWith(s.toLowerCase()));
+  }
+  function scanJs(code, addAnyBase) {
+    let m;
+    strRe.lastIndex = 0;
+    while ((m = strRe.exec(code))) strPiece(m[2], addAnyBase);
+    tplRe.lastIndex = 0;
+    while ((m = tplRe.exec(code))) {
+      if (m[1].length > 4096) continue;
+      // 模板里常是整段 HTML：按空白 / 引号 / = , ( ) < > 切出路径样的片段
+      for (const tok of m[1].replace(holeRe, HOLE).split(/[\s"'`=,()<>]+/)) {
+        if (!tok) continue;
+        if (!tok.includes(HOLE)) { strPiece(tok, addAnyBase); continue; }
+        const clean = tok.split(/[?#]/)[0].replace(/^(\.{1,2}\/)+|^\/+/, '');
+        const parts = clean.split(HOLE);
+        if (!EXT_END.test(parts[parts.length - 1])) continue; // 没有扩展名的（${url}、${dir}/${name}）太宽，不猜
+        const re = new RegExp('(?:^|/)' + parts.map(esc).join('.*') + '$', 'i');
+        keepWhere((p) => re.test(p));
+      }
+    }
+  }
 
   function drainQueue() {
     while (queue.length) {
@@ -63,14 +101,7 @@ export function pruneUnreferenced(files) {
           while ((m = re.exec(text()))) add(m[1] ?? m[2] ?? m[3]);
         }
         const scriptRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
-        while ((m = scriptRe.exec(text()))) {
-          strRe.lastIndex = 0;
-          let sm;
-          while ((sm = strRe.exec(m[1]))) {
-            const s = sm[2];
-            if (s && s.length <= 512) addAnyBase(s);
-          }
-        }
+        while ((m = scriptRe.exec(text()))) scanJs(m[1], addAnyBase);
       } else if (ext === 'css') {
         let m;
         for (const re of [cssUrlRe, importRe]) {
@@ -78,12 +109,7 @@ export function pruneUnreferenced(files) {
           while ((m = re.exec(text()))) add(m[1] ?? m[2] ?? m[3]);
         }
       } else if (/^m?js$/.test(ext)) {
-        let m; strRe.lastIndex = 0;
-        while ((m = strRe.exec(text()))) {
-          const s = m[2];
-          if (!s || s.length > 512) continue;
-          addAnyBase(s);
-        }
+        scanJs(text(), addAnyBase);
       }
     }
   }
