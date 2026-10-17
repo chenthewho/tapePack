@@ -10,6 +10,7 @@ import { NETWORKS } from '../vendor/tapekit/config.js';
 import { formatName, parseInput } from '../vendor/tapekit/name.js';
 import { chainByKey, chainById, L1_FEE_ORACLE } from './chains.mjs';
 import { buildDeployPlan } from './deploy-plan.mjs';
+import { CHUNK_MAX } from './estimate.mjs';
 import { parseLoaderGroups, volumesOf, resolveBaseFile } from './incremental.mjs';
 import { LOADER_JS, BASE_JS, INDEX_PATH, EMBED_MAX } from './assemble.mjs';
 import { extractAll } from './tpk.mjs';
@@ -308,7 +309,7 @@ export async function gasPriceOf(ctx) {
 export async function planUpload(ctx, container, outputs, opts = {}) {
   const fallback = opts.fallback ?? 'index.html';
   const state = await siteState(ctx, container);
-  const todo = [], skipped = [];
+  const todo = [], skipped = [], resume = {};
   for (const o of outputs) {
     const r = state.files.get(o.path);
     if (o.keep) { // 增量保留卷：链上已有，不重传
@@ -316,8 +317,13 @@ export async function planUpload(ctx, container, outputs, opts = {}) {
       skipped.push(o.path);
       continue;
     }
-    if (r && r.size === o.bytes.length && r.sha === sha256(o.bytes).toLowerCase()) skipped.push(o.path);
-    else todo.push(o);
+    const sha = sha256(o.bytes).toLowerCase();
+    if (r && r.size === o.bytes.length && r.sha === sha) skipped.push(o.path);
+    else {
+      todo.push(o);
+      // 半截文件（上次写到一半中断）：链上声明的完整哈希与本地一致、已写的都是整块 → 从断点接着追加，不从头重写
+      if (r && r.sha === sha && r.size < o.bytes.length && r.chunks > 0 && r.size === r.chunks * CHUNK_MAX) resume[o.path] = r.chunks;
+    }
   }
   const local = new Set(outputs.map((o) => o.path));
   const leftovers = [...state.files.keys()].filter((p) => !local.has(p));
@@ -326,6 +332,8 @@ export async function planUpload(ctx, container, outputs, opts = {}) {
     fallback: state.fallback === fallback ? undefined : fallback,
     remove: opts.removeLeftovers ? leftovers : [],
   });
+  // 续传：去掉断点之前的 putFile / appendChunk
+  if (Object.keys(resume).length) plan.calls = plan.calls.filter((c) => !(c.path in resume) || (c.op === 'appendChunk' && c.expectIndex >= resume[c.path]) || (c.op !== 'putFile' && c.op !== 'appendChunk'));
   const gasPrice = await gasPriceOf(ctx);
   const gas = plan.calls.reduce((s, c) => s + BigInt(c.gasEstimate), 0n);
   let l1Fee = 0n;
@@ -335,11 +343,12 @@ export async function planUpload(ctx, container, outputs, opts = {}) {
     l1Fee = fees.reduce((s, r) => s + BigInt(dec(I.l1, 'getL1Fee', r)?.[0] ?? 0n), 0n);
   }
   return {
-    container, calls: plan.calls, todo: todo.map((o) => o.path), skipped, leftovers,
+    container, calls: plan.calls, todo: todo.map((o) => o.path), skipped, leftovers, resume,
     fallbackChange: state.fallback === fallback ? null : { from: state.fallback, to: fallback },
     bytes: todo.reduce((s, o) => s + o.bytes.length, 0),
     gas, gasPrice, l1Fee, costWei: gas * gasPrice + l1Fee,
     sha: Object.fromEntries(todo.map((o) => [o.path, sha256(o.bytes).toLowerCase()])),
+    size: Object.fromEntries(todo.map((o) => [o.path, o.bytes.length])),
   };
 }
 
@@ -361,6 +370,17 @@ async function waitReceipt(ctx, hash, { timeoutMs = 180_000, signal } = {}) {
     }
     if (Date.now() - t0 > timeoutMs) throw new Error('等待交易确认超时：' + hash);
     await sleep(signal?.aborted ? 500 : 1500);
+  }
+}
+
+/**
+ * 写入交易的 gas 预估。公共节点之间常差一两个块：刚确认了第 i−1 块，换到慢节点上预估第 i 块会因
+ * expectIndex 对不上而「回滚」。确定性回滚先等节点追上再试（约 20 秒内），真错误（无权限等）重试后照样抛出。
+ */
+async function estimateWrite(ctx, from, data) {
+  for (let k = 0; ; k++) {
+    try { return BigInt(await ctx.rpc.call('eth_estimateGas', [{ from, to: ctx.registry, data }])); }
+    catch (e) { if (!e.rpc || k >= 7) throw e; await sleep(1000 + k * 500); }
   }
 }
 
@@ -401,8 +421,10 @@ async function holderSend(ctx, eip1193, holder, tx, signal) {
  * @param {(e: object) => void} [p.onEvent] 进度事件：operator:fund / funded / authorise / authorised / tx / file / refund / done
  * @param {AbortSignal} [p.signal] 取消：当前这笔确认后停止，并照常退款
  * @param {{ to: string, wei: bigint }} [p.fee] 服务费（fee.mjs）：并进充值额；全部写完后由临时钱包转给 to，中断 / 停止不收
+ * @param {boolean} [p.refundOnError=true] 出错时是否退款。网页版传 false：余额留在临时钱包、授权仍有效，
+ *   「继续上传」不用再充值 / 授权（主钱包零确认）；用户不想继续时再 refundOperator 退回
  */
-export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEvent = () => {}, signal, fee: svc = null }) {
+export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEvent = () => {}, signal, fee: svc = null, refundOnError = true }) {
   holder = getAddress(holder);
   const container = plan.container;
   const canEditHolder = (await read(ctx, ctx.registry, I.registry, 'canEdit', [container, holder]))[0];
@@ -415,6 +437,7 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
   const op = new Wallet(pk);
   const gasPrice = await gasPriceOf(ctx);
   const result = { operator: op.address, txs: [], funded: 0n, refunded: 0n, uploaded: [], completed: false, feePaid: 0n, feeHash: '' };
+  let failed = false;
 
   try {
     // 2) 充值：需要额 = 计划费用 ×1.3 + 退款手续费；不足才充，额外多充一点缓冲
@@ -453,7 +476,7 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
     for (let i = 0; i < total; i++) {
       if (signal?.aborted) { onEvent({ t: 'cancelled', done: i, total }); break; }
       const c = plan.calls[i];
-      const est = BigInt(await ctx.rpc.call('eth_estimateGas', [{ from: op.address, to: ctx.registry, data: c.data }]));
+      const est = await estimateWrite(ctx, op.address, c.data);
       const gasLimit = (est * 12n) / 10n;
       const fee = gasLimit * gasPrice + (await l1FeeOf(ctx, { to: ctx.registry, data: c.data, gasPrice, gasLimit }));
       const balNow = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
@@ -494,17 +517,27 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
         onEvent({ t: 'fee:paid', amount: svcWei, hash });
       } catch (e) { onEvent({ t: 'fee:failed', error: String(e.message || e) }); }
     }
+  } catch (e) {
+    failed = true;
+    try { e.uploadResult = result; } catch {} // 调用方据此累计多轮（续传）的充值与交易数
+    throw e;
   } finally {
-    // 6) 退款：余额 − (21000×gasPrice + 2×L1 费) 转回主钱包；不够付手续费就直接删钥匙（TapeCode 同款）
-    try {
-      const r = await refundOperator({ ctx, keys, to: holder, onEvent });
-      result.refunded = r.refunded;
-    } catch (e) { onEvent({ t: 'refund:failed', error: String(e.message || e) }); }
+    // 6) 退款：余额 − (21000×gasPrice + 2×L1 费) 转回主钱包；不够付手续费就直接删钥匙（TapeCode 同款）。
+    //    出错且 refundOnError=false 时不退：余额与授权留给「继续上传」
+    if (!failed || refundOnError) {
+      try {
+        const r = await refundOperator({ ctx, keys, to: holder, onEvent });
+        result.refunded = r.refunded;
+      } catch (e) { onEvent({ t: 'refund:failed', error: String(e.message || e) }); }
+    } else onEvent({ t: 'kept', address: op.address });
   }
 
   // 7) 读链复核：已上传文件的 SHA-256 与本地一致
   const infos = await multicall(ctx, result.uploaded.map((p) => ({ target: ctx.registry, callData: I.registry.encodeFunctionData('fileInfo', [container, p]) })));
-  result.verified = result.uploaded.map((p, i) => ({ path: p, ok: (dec(I.registry, 'fileInfo', infos[i])?.sha256Hash || '').toLowerCase() === plan.sha[p] }));
+  result.verified = result.uploaded.map((p, i) => {
+    const r = dec(I.registry, 'fileInfo', infos[i]);
+    return { path: p, ok: !!r && r.sha256Hash.toLowerCase() === plan.sha[p] && (plan.size?.[p] == null || Number(r.size) === plan.size[p]) };
+  });
   result.spent = result.funded - result.refunded;
   onEvent({ t: 'done', ...result });
   return result;

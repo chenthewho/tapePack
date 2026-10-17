@@ -109,11 +109,12 @@ export function dpController(comp) {
   /** 打开部署面板。project：{ name, outputs, prepared, report, rawFiles, fixed?: { chainKey, container, name } } */
   function open(project) {
     if (S.busy) { document.getElementById('deploy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-    S.project = project; S.plan = null;
+    S.project = project; S.plan = null; S.acc = { funded: 0n, txs: 0 }; // 多轮（自动续传 / 继续上传）累计
     const fixed = project.fixed || null;
     const chain = fixed?.chainKey || get().chain;
     if (chain !== S.ctx.key) S.ctx = ctxOf(chain);
-    set({ ...dpInitial(), open: true, chain, fixed: !!fixed, name: project.name, boxes: get().chain === chain ? get().boxes : [], box: fixed?.container || '', step: 0 });
+    const sameChain = get().chain === chain;
+    set({ ...dpInitial(), open: true, chain, fixed: !!fixed, name: project.name, boxes: sameChain ? get().boxes : [], box: fixed?.container || (sameChain ? get().box : ''), step: 0 });
     goStep(S.conn ? 1 : 0);
     setTimeout(() => document.getElementById('deploy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
@@ -151,7 +152,9 @@ export function dpController(comp) {
     const key = `boxes-${ctx.chainId}-${S.conn.account}`;
     const hit = force ? null : cache.get(key);
     const cached = Array.isArray(hit?.list) ? hit.list : null;
-    if (cached?.length && !get().boxes.length) set({ boxes: cached, box: get().box || cached.find((b) => b.opened)?.container || cached[0].container });
+    if (cached?.length && !get().boxes.length) set({ boxes: cached });
+    // 没有选中容器（首次 / 再次打开面板）时，默认选第一个已开通的
+    if (!get().box && get().boxes.length) set({ box: get().boxes.find((b) => b.opened)?.container || get().boxes[0].container });
     if (cached && Date.now() - hit.at < 10 * 60_000) { set({ scanning: false }); return; }
     set({ scanning: true, scanMsg: '' });
     try {
@@ -230,6 +233,7 @@ export function dpController(comp) {
     const f = p.svc;
     return {
       calls: p.calls.length, files: p.todo.length, skipped: p.skipped.length, leftovers: p.leftovers,
+      resume: Object.entries(p.resume || {}).map(([path, from]) => ({ path, from })),
       gas: p.gas.toString(), costWei: p.costWei.toString(), usd: usdOf(ctx.key, p.costWei),
       rows: rows.map((r) => ({ ...r, gas: r.gas.toString(), usd: usdOf(ctx.key, r.gas * gp + l1Per * BigInt(r.chunks)) })),
       inc: p.inc ? { mode: p.inc.mode, reason: p.inc.reason || '', changed: p.inc.stats?.changed?.length || 0, removed: p.inc.stats?.removed?.length || 0, delta: p.inc.stats?.delta || 0 } : null,
@@ -244,7 +248,8 @@ export function dpController(comp) {
   function toggleRm() { set({ rmLeft: !get().rmLeft }); makePlan(); }
 
   // —— 上传 ——
-  async function start() {
+  async function start(auto = false) {
+    if (!auto) S.autoRetries = 0;
     if (!S.plan?.calls.length || S.busy || !S.conn) return;
     const plan = S.plan, ctx = S.ctx;
     // 审计 #4：签名前再核对服务费——收款地址必须是本链的固定地址，金额不超过封顶，否则中止
@@ -267,6 +272,7 @@ export function dpController(comp) {
       const res = await uploadWithOperator({
         ctx, wallet: S.conn.provider, holder: S.conn.account, plan, keys, signal: S.abort.signal,
         fee: plan.svc && plan.svc.feeWei > 0n ? { to: plan.svc.to, wei: plan.svc.feeWei } : null,
+        refundOnError: false, // 出错不退款：余额与授权留给「继续上传」，主钱包不用再确认
         onEvent: (e) => {
           if (e.t === 'operator:fund') upd('fund', { status: 'sign', amount: fmtNative(e.amount) + ' ' + ctx.currency });
           else if (e.t === 'operator:funded') upd('fund', { status: 'done', hash: e.hash });
@@ -290,19 +296,24 @@ export function dpController(comp) {
       set({ run: { ...r0, status: 'done', rows: r0.rows.map((x) => (x.kind !== 'file' && x.status === 'wait' ? { ...x, status: 'skip' } : x)) } });
       const box = get().boxes.find((b) => b.container === plan.container);
       const fv = get().plan?.fee;
-      const spentUsd = usdOf(ctx.key, res.spent);
+      // 实际花费按本次上传的所有轮次累计：总充值 − 最后退回（续传轮次可能不再充值）
+      S.acc = S.acc || { funded: 0n, txs: 0 };
+      const fundedAll = S.acc.funded + res.funded, txsAll = S.acc.txs + res.txs.length;
+      S.acc = { funded: 0n, txs: 0 }; // 完成后清零，下次上传重新计
+      const spentWei = fundedAll > res.refunded ? fundedAll - res.refunded : 0n;
+      const spentUsd = usdOf(ctx.key, spentWei);
       const paid = res.feePaid > 0n;
       set({
         step: res.uploaded.length || !plan.todo.length ? 4 : 3,
         done: {
           name: box?.name || '', url: 'tape://' + (box?.name || '') + '/', gateway: box?.name ? gatewayUrl(box.name) : '',
-          spent: fmtNative(res.spent) + ' ' + ctx.currency, spentUsd: fmtUsd(spentUsd),
+          spent: fmtNative(spentWei) + ' ' + ctx.currency, spentUsd: fmtUsd(spentUsd),
           // 比原样上传省（已扣服务费）：同一估算模型下的节省额 − 实收服务费
           saved: fv ? fmtUsd(Math.max(0, fv.savedUsd - (paid ? usdOf(ctx.key, res.feePaid) : 0))) : '—',
           fee: paid ? fmtUsd(usdOf(ctx.key, res.feePaid)) + ' · ' + fmtNative(res.feePaid) + ' ' + ctx.currency : '',
           feeLink: paid ? ctx.explorer + '/tx/' + res.feeHash : '',
           feeFree: !!fv?.free,
-          txs: res.txs.length, txLink: ctx.explorer + '/address/' + res.operator,
+          txs: txsAll, txLink: ctx.explorer + '/address/' + res.operator,
           verified: res.verified.length ? res.verified.every((v) => v.ok) : null,
           bad: res.verified.filter((v) => !v.ok).map((v) => v.path),
           refunded: res.refunded ? fmtNative(res.refunded) + ' ' + ctx.currency : '',
@@ -310,19 +321,31 @@ export function dpController(comp) {
         },
       });
     } catch (e) {
+      if (e?.uploadResult) { S.acc = S.acc || { funded: 0n, txs: 0 }; S.acc.funded += e.uploadResult.funded; S.acc.txs += e.uploadResult.txs.length; }
       const msg = String(e.shortMessage || e.message || e);
       const rejected = e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /reject|denied|cancel/i.test(msg);
       const r0 = get().run;
       const cur = r0.rows.find((x) => x.status === 'sign' || x.status === 'run');
       set({ run: { ...r0, status: 'error', err: rejected ? 'rejected' : msg, failed: cur?.id || '', rows: r0.rows.map((x) => (x === cur ? { ...x, status: 'fail' } : x)) } });
+      // 节点抖动等临时错误：自动从断点继续（最多 2 次；余额与授权都还在，不需要任何确认）。钱包拒签不自动重试
+      if (!rejected && (S.autoRetries || 0) < 2) {
+        S.autoRetries = (S.autoRetries || 0) + 1;
+        set({ run: { ...get().run, auto: S.autoRetries } });
+        setTimeout(() => retry(true), 3000);
+      }
     } finally {
       S.busy = false; S.abort = null;
       checkRecover();
     }
   }
   function stop() { if (S.abort) { S.abort.abort(); set({ run: { ...get().run, cancelling: true } }); } }
-  /** 失败后重试：重新与链上比对（已写入的文件会跳过），回到计划页 */
-  function retry() { if (!S.busy) goStep(2); }
+  /** 继续上传：重新与链上比对（已写完的跳过、写了一半的从断点续传），然后直接开始——余额与授权还在时主钱包零确认 */
+  async function retry(auto = false) {
+    if (S.busy) return;
+    set({ step: 2 });
+    await makePlan();
+    if (get().step === 2 && !get().planErr && S.plan?.calls.length) start(auto);
+  }
 
   // —— 找回余额 ——
   async function checkRecover() {
@@ -349,7 +372,7 @@ export function dpController(comp) {
       watchInjected((list) => { S.list = list; comp.setState({ walletList: list.map((w) => ({ name: w.name, icon: w.icon || '' })) }); });
       restoreWalletConnect().then((c) => { if (c && !S.conn) onConnected(c); });
     },
-    connect, connectWC, disconnect, open, close, setChain, scan, addBox, goStep, toggleRm, start, stop, retry, recover,
+    connect, connectWC, disconnect, open, close, setChain, scan, addBox, goStep, toggleRm, start: () => start(false), stop, retry: () => retry(false), recover,
     pickBox: (c) => () => { if (!S.busy) { S.planSeq++; set({ box: c, plan: null }); } },
     setManual: (e) => set({ manual: e.target.value, manualErr: '' }),
     busy: () => S.busy,
@@ -450,6 +473,7 @@ export function dpVals(comp, x, act) {
     if (p.inc?.mode === 'delta') notes.push(x.incNote(p.inc.changed, p.inc.removed, p.inc.delta));
     else if (p.inc?.mode === 'full' && /压实/.test(p.inc.reason)) notes.push(p.inc.reason);
     if (p.skipped) notes.push(x.skippedN(p.skipped));
+    if (p.resume?.length) notes.push(x.resumeNote(p.resume.map((r) => x.resumeItem(r.path, r.from + 1)).join('、')));
     // 收费明细
     const f = p.fee;
     v.dpFeeOn = !!f;
@@ -483,6 +507,9 @@ export function dpVals(comp, x, act) {
     v.dpRunning = r.status === 'run';
     v.dpRunErr = r.status === 'error';
     v.dpRunErrText = r.err === 'rejected' ? x.rejected : x.runFail + r.err;
+    v.dpRunAuto = r.status === 'error' && r.auto ? x.autoRetrying(r.auto) : ''; // 等待自动续传
+    v.dpRunKeep = d.recover ? x.runKeep : x.runKeepNoBal;
+    v.dpHasBal = !!d.recover;
     const link = (h) => (h ? act.txUrl(h) : '');
     v.dpRunRows = r.rows.filter((y) => y.kind === 'file' || y.status !== 'wait' || r.status === 'run').map((y) => {
       const label = y.kind === 'fund' ? x.rowFund(y.amount || '') : y.kind === 'auth' ? x.rowAuth : y.kind === 'svc' ? x.rowSvc(y.amount) : y.path;
