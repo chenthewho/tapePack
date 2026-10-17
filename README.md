@@ -10,16 +10,17 @@ DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自�
 
 ```bash
 npm install
-npm test                                   # 46/46（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
+npm test                                   # 59/59（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader / 增量 / 服务费 / 首屏分卷与内嵌）
 npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
 npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
-npm run check:sandbox                      # 沙盒回归（无头 Chrome）：13 项双模式 + 基准各站渲染 + 懒加载路由 + Worker
+npm run check:sandbox                      # 沙盒回归（无头 Chrome）：13 项双模式 + 基准各站渲染 + 懒加载路由 + Worker + 延后卷（沙盒 / 真域名）
+node scripts/loadtime.mjs                  # 加载耗时（模拟读链延迟）：各站首屏出现 / 图片到齐时间
 ```
 
 CLI（`packages/core/src/cli.mjs`）：
 
 ```bash
-node packages/core/src/cli.mjs pack <站点目录> <产物目录> [--preset fast|balanced|max] [--single]
+node packages/core/src/cli.mjs pack <站点目录> <产物目录> [--preset fast|balanced|max] [--single] [--no-lazy] [--no-embed]
 node packages/core/src/cli.mjs pack <站点目录> <产物目录> --base 1.2.344      # 增量：以链上现有档案为基准，只打变化的文件
 node packages/core/src/cli.mjs pack <站点目录> <产物目录> --base-dir <上次产物>  # 增量：以上次产物目录为基准
 node packages/core/src/cli.mjs estimate <目录> --chain all          # 三链费用对比（实时 gasPrice + L1 数据费）
@@ -44,11 +45,13 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 
 | 模式 | 文件 | 适用 |
 |---|---|---|
-| 双文件（默认） | `index.html`（loader 引导段 ~3KB；渲染段在档案内）+ `g0.tpk`（gzip 文本组）+ `g1.tpk`（存储组，可选） | 单页站点 |
-| 多页（自动） | `tpk-loader.js`（共享引导）+ 每个 HTML 页一个 ~200B 入口 + 档案组 | 多页站点：每页 URL 可直达（有扩展名的路径不走 fallback） |
+| 单页（默认） | `index.html`（loader 引导段 ~3.5KB；渲染段在档案内）+ 首屏卷 `g0.tpk`（gzip 文本）/ `g1.tpk`（存储，可选）+ 延后卷 `g2.tpk`（懒加载路由）/ `g3.tpk`（图片 / 媒体） | 单页站点 |
+| 多页（自动） | `tpk-loader.js`（共享引导）+ 每个 HTML 页一个 ~350B 入口 + 档案卷（内嵌的首屏卷在 `tpk-base.js`） | 多页站点：每页 URL 可直达（有扩展名的路径不走 fallback） |
 | `--single` | 单个 `index.html`（base64 内嵌档案） | fetch 链路意外时的逃生门 |
 
-更新用**增量打包**（分层追加）：以链上现有档案为基准（`pack --base <站点名>`，网页版选好容器后自动进行），只把变化 / 新增的文件打成增量卷 `d<N>.tpk`（文本）/ `d<N>s.tpk`（存储），删除的路径写进卷内 `.tpk-del.txt`，旧卷原样保留；loader 按卷序合入、后者覆盖。一次更新只需上传增量卷 + loader 入口（卷表在入口里）。读基准时只下载文本卷，图片 / wasm 等存储卷按文本层里的索引判断变化、不下载。过期内容超过一半或增量卷超过 8 个时自动整体重打（压实）。再用 `diff` 以链上文件为粒度比对，只传变化的文件。
+加载提速（默认开，见 [BENCHMARK](docs/BENCHMARK.md)「加载速度」）：**首屏分卷**——图片 / 媒体和懒加载路由放进延后卷，首屏渲染不等它们，loader 先挂起这些引用、文件到了再补上（`--no-lazy` 关闭）；**小首屏卷内嵌**——首屏卷合计 ≤16KB 时以 base64 内嵌进入口（单页）或 `tpk-base.js`（多页），打开时少一次串行读链，代价是多付 1/3 字节的 gas（`--no-embed` 关闭）。模拟读链下媒体站首屏 7.0s → 1.3s、小站 3.7s → 2.5s。
+
+更新用**增量打包**（分层追加）：以链上现有档案为基准（`pack --base <站点名>`，网页版选好容器后自动进行），只把变化 / 新增的文件打成增量卷 `d<N>.tpk`（文本）/ `d<N>s.tpk`（存储）/ `d<N>l.tpk`、`d<N>m.tpk`（延后），删除的路径写进卷内 `.tpk-del.txt`，旧卷原样保留；loader 按卷序合入、后者覆盖。一次更新只需上传增量卷 + loader 入口（卷表在入口里；多页站点的 `tpk-base.js` 不变）。读基准时只下载首屏文本卷，存储卷、延后卷按卷索引判断变化、不下载。过期内容超过一半或增量卷超过 8 个时自动整体重打（压实）。再用 `diff` 以链上文件为粒度比对，只传变化的文件。
 
 ## 阶段状态
 
@@ -57,4 +60,5 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 - 已完成（Phase 1 后续）：Web 在线压缩站、引用图剪枝、档案分卷 + 大文件分片、分类型基准（[docs/BENCHMARK.md](docs/BENCHMARK.md)）、Web Worker / `import.meta.url` 支持（按需打包）、loader 瘦身（index.html ≤3KB）、真实框架应用兼容（Vite + React / Vue 懒加载路由，见 BENCHMARK）
 - 真实上链（2026-10-17，X Layer `tape://1.2.344.tape/`）：多页示例站点 5 个文件链上 SHA-256 与产物逐字节一致，首页与 `page2.html` 在浏览器中直接打开正常
 - 增量更新（分层追加）：分叉 X Layer 实测改一页只传增量卷 + 入口 3,047B（整站 67,960B），上链后读回与本地逐文件一致
+- 加载提速（2026-10-17）：首屏分卷（延后卷 + loader 挂起还没到的文件）、小首屏卷内嵌（单页进 `index.html`、多页进 `tpk-base.js`）；模拟读链下媒体站首屏 7.0s → 1.3s、小站 3.7s → 2.5s，沙盒回归 23 项通过；尚未在真实链上部署验证
 - 待办：网页版部署到 https 域名后的 WalletConnect 真机验证（见 [docs/UPLOAD.md](docs/UPLOAD.md)「待验证」）、更多真实应用 / 框架兼容、zopfli / 字体子集化

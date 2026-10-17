@@ -14,9 +14,15 @@ import { fileURLToPath } from 'node:url';
 import { pack } from '../packages/core/src/pack.mjs';
 import { extractAll } from '../packages/core/src/tpk.mjs';
 import { MAX_CHAIN_FILE, SPLIT_SUFFIX, BOOT_PATH, INDEX_PATH, shortSha } from '../packages/core/src/assemble.mjs';
+import { parseLoaderGroups, volumesOf, resolveBaseFile } from '../packages/core/src/incremental.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs', 'vite-react', 'vite-vue'];
+const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs', 'vite-react', 'vite-vue', 'vite-react-lazy', 'vite-vue-lazy', 'lazy', 'lazy-embed'];
+// 变体：-lossy 媒体站有损档；-lazy 强制把懒加载路由也拆进延后卷（真实小样例的路由太小、默认不单独成卷），覆盖延后模块加载路径；
+// lazy / lazy-embed：延后卷回归样例（test/fixture-lazy，各种引用方式），后者首屏卷照常内嵌
+const SOURCE = { 'media-lossy': 'test/sites/media', 'vite-react-lazy': 'test/sites/vite-react', 'vite-vue-lazy': 'test/sites/vite-vue', lazy: 'test/fixture-lazy', 'lazy-embed': 'test/fixture-lazy' };
+const FORCE_LAZY = { lazyTextMin: 0, lazyStoredMin: 0 };
+const OPTS = { 'vite-react-lazy': { ...FORCE_LAZY, embedMax: 0 }, 'vite-vue-lazy': { ...FORCE_LAZY, embedMax: 0 }, lazy: { ...FORCE_LAZY, embedMax: 0 }, 'lazy-embed': FORCE_LAZY };
 const OUT = path.join(ROOT, 'test/out-bench');
 
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -26,13 +32,13 @@ for (const name of SITES) {
   const outDir = path.join(OUT, name);
   const t0 = Date.now();
   const lossy = name === 'media-lossy';                        // 对照组：媒体站有损档
-  const srcName = lossy ? 'media' : name;
-  const { outputs, report } = await pack(path.join(ROOT, 'test/sites', srcName), outDir, {
+  const srcDir = path.join(ROOT, SOURCE[name] || path.join('test/sites', name));
+  const { outputs, report } = await pack(srcDir, outDir, {
     preset: lossy ? 'max' : 'balanced',
     lossyImageAsWebp: lossy,
+    ...OPTS[name],
   });
   const ms = Date.now() - t0;
-  const srcDir = path.join(ROOT, 'test/sites', srcName);
 
   const checks = {};
   // 1) 卷上限
@@ -41,17 +47,20 @@ for (const name of SITES) {
   const sourceFiles = new Map(report.pruned ? [] : []);
   const roundtrip = { entries: 0, ok: true };
   const decoded = new Map(), volEntries = new Map();
-  for (const o of outputs) {
-    if (!o.path.endsWith('.tpk')) continue;
+  // 内嵌进入口的卷从卷表解出，与链上卷一并校验
+  const loaderText = outputs.filter((o) => o.group === 'loader').map((o) => new TextDecoder().decode(o.bytes)).join('\n');
+  const embeddedVols = volumesOf(resolveBaseFile(parseLoaderGroups(loaderText) || [], loaderText).groups).filter((v) => v.embedded).map((v) => ({ path: v.path, bytes: v.bytes, group: v.gz ? 'text' : 'stored', lazy: v.lazy, embedded: true }));
+  const vols = [...embeddedVols, ...outputs.filter((o) => o.path.endsWith('.tpk'))];
+  for (const o of vols) {
     const inner = o.group === 'text' ? new Uint8Array(gunzipSync(o.bytes)) : o.bytes;
     const got = extractAll(inner);
     roundtrip.entries += got.size;
     volEntries.set(o.path, got);
     for (const [p, b] of got) decoded.set(p, b);
   }
-  // 存储卷索引（文本层首卷）：记录的每个文件大小与 SHA-256 前 128 位须与存储卷实际内容一致
+  // 卷索引（首屏文本层首卷）：存储卷与延后卷记录的每个文件大小与 SHA-256 前 128 位须与卷实际内容一致
   const ixBytes = decoded.get(INDEX_PATH);
-  const storedVols = outputs.filter((o) => o.group === 'stored');
+  const storedVols = vols.filter((o) => o.group === 'stored' || o.lazy);
   if (ixBytes || storedVols.length) {
     const vols = ixBytes ? JSON.parse(new TextDecoder().decode(ixBytes)).vols : {};
     checks.indexValid = storedVols.length === Object.keys(vols).length && (await Promise.all(storedVols.map(async (o) => {
@@ -106,8 +115,7 @@ for (const name of SITES) {
   checks.splitPartsAssembled = (manifest.splitFiles || []).every((s) => reassembled.has(s.path));
   // 4) loader 配置
   // 多页站点的档案配置在共享 tpk-loader.js 里；单页在 index.html 里
-  const loader = outputs.filter((o) => o.group === 'loader').map((o) => new TextDecoder().decode(o.bytes)).join('\n');
-  checks.loaderGroups = manifest.groups.every((g) => loader.includes('"' + g.path + '"'));
+  checks.loaderGroups = manifest.groups.every((g) => loaderText.includes('"' + g.path + '"'));
 
   results.push({
     site: name,
@@ -116,6 +124,7 @@ for (const name of SITES) {
     splits: report.splits,
     stages: report.stages.map((s) => ({ stage: s.stage, saved: s.saved || 0 })),
     output: report.output,
+    layout: report.layout,
     gasSavedPct: report.gasEstimate.savedPct,
     ms,
     checks,

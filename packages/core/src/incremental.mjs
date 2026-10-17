@@ -10,17 +10,51 @@
 
 import { sha256 } from 'ethers';
 import { extractAll } from './tpk.mjs';
-import { buildOutputs, INDEX_PATH } from './assemble.mjs';
+import { buildOutputs, INDEX_PATH, G_GZIP, G_LAZY } from './assemble.mjs';
 
 export const DEL_PATH = '.tpk-del.txt';
 export const MAX_DELTAS = 8;
 export const COMPACT_STALE_RATIO = 0.5;
 const DELTA_NO = /^d(\d+)/;
 
-/** 从 loader 入口（index.html / tpk-loader.js）文本中取卷表 G：[["g0.tpk",1],["g1.tpk",0],…] */
+// 卷表项：["卷名.tpk", 标志] 或 ["卷名.tpk", 标志, "内嵌 base64"]（标志见 assemble.mjs 的 G_GZIP / G_LAZY；旧产物只有 0 / 1）
+const GROUP_ITEM = String.raw`\["[^"\\]+\.tpk",\d+(?:,(?:"[A-Za-z0-9+/=]*"|1))?\]`;
+const GROUPS_RE = new RegExp(String.raw`\[${GROUP_ITEM}(?:,${GROUP_ITEM})*\]`);
+
+/** 从 loader 入口（index.html / tpk-loader.js）文本中取卷表 G：[["g0.tpk",1,"H4sI…"],["g1.tpk",0],["g3.tpk",2],…] */
 export function parseLoaderGroups(text) {
-  const m = String(text).match(/\[\["[^"\\]+\.tpk",[01]\](?:,\["[^"\\]+\.tpk",[01]\])*\]/);
+  const m = String(text).match(GROUPS_RE);
   return m ? JSON.parse(m[0]) : null;
+}
+
+/**
+ * 多页站点的卷表里，第 3 位为 1 的卷内嵌在 tpk-base.js（var TPKB = {…}）里：换回 base64，并记下这些卷名
+ * （增量时 tpk-base.js 照原样重写，内容不变就不用重传）。
+ * @param {Array} groups parseLoaderGroups 的结果
+ * @param {string | null} baseText tpk-base.js 的文本（没有就 null）
+ * @returns {{ groups: Array, baseFile: Set<string> } | null} 引用了 tpk-base.js 却读不到对应内容时 null
+ */
+export function resolveBaseFile(groups, baseText) {
+  const baseFile = new Set(groups.filter((g) => g[2] === 1).map((g) => g[0]));
+  if (!baseFile.size) return { groups, baseFile };
+  const m = baseText && String(baseText).match(/var TPKB=(\{[^]*?\});/);
+  const data = m ? JSON.parse(m[1]) : {};
+  if ([...baseFile].some((n) => typeof data[n] !== 'string')) return null;
+  return { groups: groups.map((g) => (g[2] === 1 ? [g[0], g[1], data[g[0]]] : g)), baseFile };
+}
+
+/** 卷表 → 增量基准用的卷描述（内嵌卷直接解出字节；其余由调用方补 bytes 或靠卷索引） */
+export function volumesOf(groups) {
+  return groups.map(([path, flags, b64]) => ({
+    path, gz: flags & G_GZIP ? 1 : 0, ...(flags & G_LAZY ? { lazy: true } : {}),
+    ...(b64 ? { embedded: true, bytes: base64Bytes(b64) } : {}),
+  }));
+}
+function base64Bytes(s) {
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(s, 'base64'));
+  const bin = atob(s), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
 }
 
 // 变化判断用 SHA-256 前 128 位（与存储卷索引一致；只做比对，不做链上校验）
@@ -64,7 +98,8 @@ export async function archiveState(volumes, { gunzip }) {
  * @param {Array<{ path: string, bytes: Uint8Array }>} files 新版站点文件（已优化、已分片，含 loader 渲染段）
  * @param {{ groups: Array<[string, number]>, volumes: Array<{ path: string, gz: boolean|number, bytes?: Uint8Array, index?: Array }> } | null} base
  *   现有档案（链上读取或上次产物目录）；存储卷可只给索引（见 archiveState）；null = 首次部署
- * @param {{ gzip, gunzip, maxDeltas?: number, staleRatio?: number }} io
+ * @param {{ gzip, gunzip, maxDeltas?: number, staleRatio?: number, lazy?: Set<string>, lazyTextMin?: number, lazyStoredMin?: number }} io
+ *   lazy：新版站点里可延后的路径（classifyLazy）——变化的文件照此进增量层的首屏卷 / 延后卷
  * @returns {Promise<{ mode: 'same'|'delta'|'full', reason?: string, outputs?: object[], groups?: Array<[string, number]>, stats?: object }>}
  *   same / delta：outputs = 保留的旧卷（keep: true；手里有字节的带 bytes）+ 新增量卷，groups 为新卷表；
  *   full：调用方整体重打。keep 卷链上已有、不重传，上传计划 / diff 也不得把它当多余文件删除
@@ -81,7 +116,8 @@ export async function planDelta(files, base, io) {
   }
   const now = new Set(files.map((f) => f.path));
   const removed = [...state.files.keys()].filter((p) => !now.has(p));
-  const kept = base.volumes.map((v) => ({ path: v.path, group: v.gz ? 'text' : 'stored', keep: true, ...(v.bytes ? { bytes: v.bytes } : {}) }));
+  // 内嵌在入口里的旧卷不是链上文件：卷表照抄（连同 base64），入口重写时自然带上
+  const kept = base.volumes.filter((v) => !v.embedded).map((v) => ({ path: v.path, group: v.gz ? 'text' : 'stored', keep: true, ...(v.lazy ? { lazy: true } : {}), ...(v.bytes ? { bytes: v.bytes } : {}) }));
   const liveBytes = unchanged.reduce((s, f) => s + f.bytes.length, 0);
   const changedBytes = changed.reduce((s, f) => s + f.bytes.length, 0);
   const stats = {
@@ -98,7 +134,10 @@ export async function planDelta(files, base, io) {
   const n = (deltaNos.length ? Math.max(...deltaNos) : 0) + 1;
   // 删除清单放在增量卷最前（先删后加）
   const del = removed.length ? [{ path: DEL_PATH, bytes: new TextEncoder().encode(removed.join('\n')) }] : [];
-  const { outputs, groups } = await buildOutputs([...del, ...changed], { gzip: io.gzip, names: { text: `d${n}`, stored: `d${n}s` } });
+  const { outputs, groups } = await buildOutputs([...del, ...changed], {
+    gzip: io.gzip, lazy: io.lazy, lazyTextMin: io.lazyTextMin, lazyStoredMin: io.lazyStoredMin,
+    names: { text: `d${n}`, stored: `d${n}s`, lazyText: `d${n}l`, lazyStored: `d${n}m` },
+  });
   stats.deltaBytes = outputs.reduce((s, o) => s + o.bytes.length, 0);
   stats.delta = n;
   return { mode: 'delta', outputs: [...kept, ...outputs], groups: [...base.groups, ...groups], stats };

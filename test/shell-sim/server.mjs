@@ -16,7 +16,7 @@ const ROUTES = [
   ['/viewer/frame.html', path.join(root, 'reference/TapeKit/viewer/frame.html'), 'text/html; charset=utf-8'],
 ];
 const SITES = { '/site/': 'test/out-fixture', '/site2/': 'test/out-single' };
-const BENCH_BASE = path.join(root, 'test/out-bench');
+const BENCH_BASE = process.env.BENCH_DIR ? path.resolve(process.env.BENCH_DIR) : path.join(root, 'test/out-bench');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.tpk': 'application/octet-stream',
   '.bin': 'application/octet-stream' };

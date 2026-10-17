@@ -35,8 +35,8 @@ const safeDir = (d, what = 'dir') => {
 server.registerTool('tapepack_compress', {
   title: 'TapePack 压缩',
   description: '把静态站点目录压缩为 TapePack 产物（loader + .tpk 档案），返回体积/费用报告。preset: fast|balanced|max（默认 balanced；max 含有损图片，需显式 lossyWebp）。更新已上链的站点时传 baseSite（链上站点名）或 baseDir（上次产物目录）做增量：只把变化的文件打成增量卷，旧卷原样保留，报告 incremental 字段给出变化文件与增量卷大小；再用 tapepack_diff 得到只含变化文件的上链调用。',
-  inputSchema: { inputDir: z.string().describe('源站点目录（须含 index.html）'), outDir: z.string().describe('产物输出目录'), preset: z.enum(['fast', 'balanced', 'max']).optional(), single: z.boolean().optional().describe('单文件内嵌模式：只产出一个 index.html'), lossyWebp: z.boolean().optional().describe('允许 png/jpg 转 WebP（有损）'), prune: z.boolean().optional().describe('剔除未被引用的文件（README、孤儿资源等；默认 true）'), baseSite: z.string().optional().describe('增量基准：链上站点名（如 1.2.344），读取其现有档案'), baseDir: z.string().optional().describe('增量基准：上次的产物目录') },
-}, async ({ inputDir, outDir, preset, single, lossyWebp, prune, baseSite, baseDir }) => {
+  inputSchema: { inputDir: z.string().describe('源站点目录（须含 index.html）'), outDir: z.string().describe('产物输出目录'), preset: z.enum(['fast', 'balanced', 'max']).optional(), single: z.boolean().optional().describe('单文件内嵌模式：只产出一个 index.html'), lossyWebp: z.boolean().optional().describe('允许 png/jpg 转 WebP（有损）'), prune: z.boolean().optional().describe('剔除未被引用的文件（README、孤儿资源等；默认 true）'), baseSite: z.string().optional().describe('增量基准：链上站点名（如 1.2.344），读取其现有档案'), baseDir: z.string().optional().describe('增量基准：上次的产物目录'), lazy: z.boolean().optional().describe('首屏分卷：图片 / 懒加载路由放进延后卷，首屏不等它们（默认 true）'), embed: z.boolean().optional().describe('小的首屏档案内嵌进入口，打开时少读一次链（默认 true；false 省一点 gas）') },
+}, async ({ inputDir, outDir, preset, single, lossyWebp, prune, baseSite, baseDir, lazy, embed }) => {
   try {
     // 基准须在 pack 清空输出目录之前读入（baseDir 可以就是 outDir）
     let base = null;
@@ -48,6 +48,7 @@ server.registerTool('tapepack_compress', {
     }
     const { report } = await doPack(safeDir(inputDir, 'inputDir'), path.resolve(outDir), {
       preset: preset || 'balanced', single: !!single, lossyImageAsWebp: !!lossyWebp, prune: prune !== false, base,
+      lazy: lazy !== false, embedMax: embed === false ? 0 : undefined,
     });
     return ok(report);
   } catch (e) { return fail(e); }

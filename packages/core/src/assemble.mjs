@@ -2,6 +2,7 @@
 // 浏览器端（web）与 CLI/MCP（pack.mjs）共用，保证产物格式完全一致。
 
 import { encodeTpk } from './tpk.mjs';
+import { classifyLazy } from './firstscreen.mjs';
 
 /** SiteRegistry 单文件硬上限：350 块 × 24,000B = 8.4MB */
 export const MAX_CHAIN_FILE = 350 * 24_000;
@@ -33,50 +34,73 @@ export function splitBigFiles(files, threshold = 7_800_000) {
   return { files: out, splits };
 }
 
+/** 卷表标志位（loader 卷表 G 的第 2 项）：gzip 文本卷 / 延后卷（首屏渲染不等它，见 firstscreen.mjs） */
+export const G_GZIP = 1;
+export const G_LAZY = 2;
+/** 延后文件太少时不单独成卷（多一个链上文件、多一次读取，不划算）：延后文本 / 存储的原始字节下限 */
+export const LAZY_TEXT_MIN = 16_000;
+export const LAZY_STORED_MIN = 16_000;
+/** 入口里内嵌的首屏卷（base64）总字节上限：小站省掉「入口 → 档案」这一次串行读链 */
+export const EMBED_MAX = 16_000;
+/** 极小卷（≤ 此字节数）总是内嵌：base64 多出的字节比一个链上文件的固定开销（约 77K gas）还少 */
+export const EMBED_TINY = 1024;
+export const DEFAULT_NAMES = Object.freeze({ text: 'g0', stored: 'g1', lazyText: 'g2', lazyStored: 'g3' });
+
 /**
- * 分组 → 卷：文本组 gzip（可多卷）、存储组原样（可多卷）。
+ * 分组 → 卷：文本组 gzip（可多卷）、存储组原样（可多卷）；首屏与延后各自成卷。
  * 每卷编码后必须 ≤ MAX_CHAIN_FILE；文本卷超限时把末尾文件挪到下一卷重编（gzip 体积无法精确预算）。
- * 卷名：文本 g0.tpk, g0b.tpk, g0c…；存储 g1.tpk, g1b…。有存储组时文本层首卷带存储卷索引
- * （INDEX_PATH；只有存储文件时文本层只含索引）。
+ * 卷名：首屏文本 g0.tpk, g0b.tpk, g0c…；首屏存储 g1…；延后文本 g2…；延后存储 g3…。
+ * 有存储卷或延后卷时，首屏文本层首卷带卷索引（INDEX_PATH：这些卷各有哪些文件；只有存储文件时首卷只含索引）——
+ * loader 据此在延后卷到达前就知道哪些路径在路上，增量更新据此不必下载这些卷。
  * @param {object[]} files 已分片、已优化的站点文件
- * @param {{ gzip?: (u8: Uint8Array) => Promise<Uint8Array>, textBudget?: number, storedBudget?: number, names?: { text: string, stored: string } }} [opts]
- *   names：卷名前缀（缺省 g0 / g1；增量卷用 d<N> / d<N>s，见 incremental.mjs）
+ * @param {{ gzip?: (u8: Uint8Array) => Promise<Uint8Array>, textBudget?: number, storedBudget?: number,
+ *           names?: { text: string, stored: string, lazyText?: string, lazyStored?: string },
+ *           lazy?: Set<string>, lazyTextMin?: number, lazyStoredMin?: number }} [opts]
+ *   names：卷名前缀（缺省 DEFAULT_NAMES；增量卷用 d<N> / d<N>s / d<N>l / d<N>m，见 incremental.mjs）
+ *   lazy：可延后的路径（classifyLazy）；延后文件合计不足 lazyTextMin / lazyStoredMin 时并回首屏卷
  *   gzip 必须提供（Node：tpk.mjs 的 encodeTpkGzip；浏览器：CompressionStream 封装）
+ * @returns {Promise<{ outputs: Array<{ path, bytes, group: 'text'|'stored', lazy?: true }>, groups: Array<[string, number]> }>}
  */
 export async function buildOutputs(files, opts = {}) {
   if (!opts.gzip) throw new Error('buildOutputs: opts.gzip required');
-  const { text, stored } = splitGroups(files);
+  const lazySet = opts.lazy || new Set();
+  const { text: allText, stored: allStored } = splitGroups(files);
+  const sum = (a) => a.reduce((s, f) => s + f.bytes.length, 0);
+  let lazyText = allText.filter((f) => lazySet.has(f.path)), lazyStored = allStored.filter((f) => lazySet.has(f.path));
+  if (sum(lazyText) < (opts.lazyTextMin ?? LAZY_TEXT_MIN)) lazyText = [];
+  if (sum(lazyStored) < (opts.lazyStoredMin ?? LAZY_STORED_MIN)) lazyStored = [];
+  const later = new Set([...lazyText, ...lazyStored]);
+  const text = allText.filter((f) => !later.has(f)), stored = allStored.filter((f) => !later.has(f));
   const outputs = [], groups = [];
 
   const volName = (base, i) => (i === 0 ? `${base}.tpk` : `${base}${String.fromCharCode(97 + i)}.tpk`);
-  const names = opts.names || { text: 'g0', stored: 'g1' };
+  const names = { ...DEFAULT_NAMES, ...opts.names };
+  if (!opts.names?.lazyText && opts.names) names.lazyText = names.text + 'l';
+  if (!opts.names?.lazyStored && opts.names) names.lazyStored = names.text + 'm';
 
-  // 存储组先分卷（按原始字节贪心装箱，编码近似恒等，预算可靠），索引写进文本层首卷
-  const storedVols = [];
-  if (stored.length) {
-    const budget = opts.storedBudget ?? 8_000_000;
+  // 存储组（首屏 / 延后）先分卷（按原始字节贪心装箱，编码近似恒等，预算可靠）
+  const pack = (list) => {
+    const vols = [], budget = opts.storedBudget ?? 8_000_000;
     let vol = [], volBytes = 0;
-    for (const f of stored) {
-      if (vol.length && volBytes + f.bytes.length > budget) { storedVols.push(vol); vol = []; volBytes = 0; }
+    for (const f of list) {
+      if (vol.length && volBytes + f.bytes.length > budget) { vols.push(vol); vol = []; volBytes = 0; }
       vol.push(f); volBytes += f.bytes.length;
     }
-    if (vol.length) storedVols.push(vol);
-    const vols = {};
-    for (let vi = 0; vi < storedVols.length; vi++) {
-      vols[volName(names.stored, vi)] = await Promise.all(storedVols[vi].map(async (f) => [f.path, f.bytes.length, await shortSha(f.bytes)]));
-    }
-    var index = { path: INDEX_PATH, bytes: new TextEncoder().encode(JSON.stringify({ v: 1, vols })) };
-  }
-
-  // 文本组先行（构建顺序即产物顺序：g0 起；超限则把桶尾文件下沉到下一桶重编）
-  if (text.length || index) {
+    if (vol.length) vols.push(vol);
+    return vols;
+  };
+  const storedVols = pack(stored), lazyStoredVols = pack(lazyStored);
+  // 文本组按预算分桶，gzip 后超限把桶尾文件下沉到下一桶重编
+  const textVols = async (list, base, head) => {
     const budget = opts.textBudget ?? 9_000_000;
-    let buckets = [[]], acc = 0;
-    for (const f of text) {
+    const buckets = [[]];
+    let acc = 0;
+    for (const f of list) {
       if (buckets[buckets.length - 1].length && acc + f.bytes.length > budget) { buckets.push([]); acc = 0; }
       buckets[buckets.length - 1].push(f); acc += f.bytes.length;
     }
-    if (index) buckets[0].unshift(index); // 索引不计预算，固定在文本层首卷（只有存储文件时首卷只含索引）
+    if (head) buckets[0].unshift(head); // 索引不计预算，固定在首卷
+    const out = [];
     for (let bi = 0; bi < buckets.length; bi++) {
       let bucket = buckets[bi];
       let encoded = await opts.gzip(encodeTpk(bucket));
@@ -87,22 +111,73 @@ export async function buildOutputs(files, opts = {}) {
         encoded = await opts.gzip(encodeTpk(bucket));
       }
       if (encoded.length > MAX_CHAIN_FILE) throw new Error(`文本卷超限且无法再分（单文件压缩后仍 > 8.4MB）`);
-      buckets[bi] = bucket; // 可能已变小
-      outputs.push({ path: volName(names.text, bi), bytes: encoded, group: 'text' });
-      groups.push([volName(names.text, bi), 1]);
+      out.push({ path: volName(base, bi), bytes: encoded, entries: bucket });
     }
-  }
+    return out;
+  };
+  const lazyTextVols = lazyText.length ? await textVols(lazyText, names.lazyText) : [];
 
-  // 存储卷（已在上面分好）：排在文本层之后
-  for (let vi = 0; vi < storedVols.length; vi++) {
-    const o = { path: volName(names.stored, vi), bytes: encodeTpk(storedVols[vi]), group: 'stored' };
-    if (o.bytes.length > MAX_CHAIN_FILE) throw new Error(`存储卷超限 ${o.path}: ${o.bytes.length} > ${MAX_CHAIN_FILE}（单文件本身超限？）`);
-    outputs.push(o);
-    groups.push([o.path, 0]);
+  // 卷索引：存储卷与延后卷各有哪些文件（[路径, 字节数, SHA-256 前 128 位]）
+  const vols = {};
+  const listVol = async (name, entries) => { vols[name] = await Promise.all(entries.map(async (f) => [f.path, f.bytes.length, await shortSha(f.bytes)])); };
+  for (let vi = 0; vi < storedVols.length; vi++) await listVol(volName(names.stored, vi), storedVols[vi]);
+  for (const v of lazyTextVols) await listVol(v.path, v.entries);
+  for (let vi = 0; vi < lazyStoredVols.length; vi++) await listVol(volName(names.lazyStored, vi), lazyStoredVols[vi]);
+  const index = Object.keys(vols).length ? { path: INDEX_PATH, bytes: new TextEncoder().encode(JSON.stringify({ v: 1, vols })) } : null;
+
+  // 产物顺序：首屏文本（g0 起）→ 首屏存储 → 延后文本 → 延后存储（同一层内路径不重复，顺序只影响取卷先后）
+  if (text.length || index) {
+    for (const v of await textVols(text, names.text, index)) { outputs.push({ path: v.path, bytes: v.bytes, group: 'text' }); groups.push([v.path, G_GZIP]); }
   }
+  const storedOut = (list, base, lazy) => {
+    for (let vi = 0; vi < list.length; vi++) {
+      const o = { path: volName(base, vi), bytes: encodeTpk(list[vi]), group: 'stored', ...(lazy ? { lazy: true } : {}) };
+      if (o.bytes.length > MAX_CHAIN_FILE) throw new Error(`存储卷超限 ${o.path}: ${o.bytes.length} > ${MAX_CHAIN_FILE}（单文件本身超限？）`);
+      outputs.push(o);
+      groups.push([o.path, lazy ? G_LAZY : 0]);
+    }
+  };
+  storedOut(storedVols, names.stored, false);
+  for (const v of lazyTextVols) { outputs.push({ path: v.path, bytes: v.bytes, group: 'text', lazy: true }); groups.push([v.path, G_GZIP | G_LAZY]); }
+  storedOut(lazyStoredVols, names.lazyStored, true);
 
   return { outputs, groups };
 }
+
+/**
+ * 把小的首屏卷内嵌进入口（卷表项第 3 位放 base64）：入口读到就能渲染，省掉「入口 → 档案」这次串行读链
+ * （每次读链是「文件信息 + 内容」两轮多节点核对，公共节点上约 1 秒）。base64 多 1/3 字节，
+ * 但少一个链上文件的固定开销（约 77K gas ≈ 360 字节）。
+ * 首屏卷是并行取的，只要还有一个要读链，内嵌其余的就不省时间——所以要么全部首屏卷（含增量时沿用的旧卷）
+ * 一起内嵌（总量 ≤ max），要么只内嵌极小的卷（≤ EMBED_TINY：base64 多出的字节比一个文件的固定开销还少，纯省 gas）。
+ * 延后卷不内嵌（--single 除外）：它们本来就不挡首屏，内嵌只会把它们变回首屏数据。
+ * @param {Array<{ path, bytes, group, lazy?, keep? }>} outputs 卷产物（不含入口）
+ * @param {Array<[string, number] | [string, number, string]>} groups 卷表（已内嵌的旧卷第 3 位是 base64）
+ * @param {{ max?: number, all?: boolean }} [opts] all：全部内嵌（--single 单文件模式）；max = 0 只内嵌极小卷
+ * @returns {{ outputs: object[], groups: Array, embedded: object[] }} outputs 去掉已内嵌的卷；embedded 为本次内嵌的卷
+ */
+export function embedVolumes(outputs, groups, opts = {}) {
+  const max = opts.all ? Infinity : (opts.max ?? EMBED_MAX);
+  const byPath = new Map(outputs.map((o) => [o.path, o]));
+  const can = (g) => { const o = byPath.get(g[0]); return !g[2] && o && o.bytes && !o.keep ? o : null; };
+  const used = groups.reduce((s, g) => s + (g[2] ? Math.floor((g[2].length * 3) / 4) : 0), 0);
+  // 首屏卷全部内嵌是否可行：还要读链的首屏卷都能内嵌、且总量不超
+  const firstNeed = groups.filter((g) => !(g[1] & G_LAZY) && !g[2]);
+  const allFit = opts.all || (firstNeed.every(can) && used + firstNeed.reduce((s, g) => s + can(g).bytes.length, 0) <= max);
+  const take = new Set();
+  for (const g of groups) {
+    const o = can(g);
+    if (!o) continue;
+    if (opts.all || (!(g[1] & G_LAZY) && (allFit || o.bytes.length <= EMBED_TINY))) take.add(o);
+  }
+  const embedded = [...take];
+  return {
+    outputs: outputs.filter((o) => !take.has(o)),
+    groups: groups.map((g) => (take.has(byPath.get(g[0])) && !g[2] ? [g[0], g[1], toBase64(byPath.get(g[0]).bytes)] : g)),
+    embedded,
+  };
+}
+
 export const TEXT_EXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'xml', 'map', 'webmanifest', 'csv']);
 
 /** 内层结构分组的产物描述；真正编码见 tpk.mjs 的 encodeTpk / encodeTpkGzip */
@@ -119,8 +194,8 @@ export function splitGroups(files) {
  * 渲染 loader index.html。
  * @param {string} template loader-template.html 原文（Node 端 fs 读，web 端 ?raw 导入）
  * @param {object[]} files 站点文件（取 index.html 的 <title>）
- * @param {Array<[string, number]>} groups [[档案名, gzip?], ...]
- * @param {{ embed?: Uint8Array[], minify?: (code: string) => Promise<string>, title?: string }} [opts]
+ * @param {Array<[string, number] | [string, number, string]>} groups 卷表 [[档案名, 标志(G_GZIP|G_LAZY), 内嵌 base64?], ...]（见 embedVolumes）
+ * @param {{ minify?: (code: string) => Promise<string>, title?: string }} [opts]
  */
 export function renderLoaderHtml(template, files, groups, opts = {}) {
   let tpl = template;
@@ -129,14 +204,10 @@ export function renderLoaderHtml(template, files, groups, opts = {}) {
   const title = opts.title || (m ? m[1].trim().slice(0, 120) : '');
   tpl = tpl.replace('<title>...</title>', `<title>${title.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</title>`);
 
-  let embed = 'null';
-  if (opts.embed && groups.length) {
-    const parts = groups.map(([name, gz], i) => JSON.stringify([name, gz, toBase64(opts.embed[i])]));
-    embed = '[' + parts.join(',') + ']';
-  }
   tpl = tpl.replace(BOOT_RE, ''); // 渲染段不进 index.html，见 renderBootJs
-  tpl = tpl.replace(/__TPK_GROUPS__/g, JSON.stringify(groups.length ? groups : [['g0.tpk', 1]]));
-  tpl = tpl.replace(/__TPK_EMBED__/g, embed);
+  // 引导段按卷表剥离：没有延后卷（不再等）就去掉延后处理，没有内嵌卷就去掉 base64 解码
+  tpl = stripSections(tpl, { LAZY: groups.some((g) => g[1] & G_LAZY && !g[2]), EMB: groups.some((g) => g[2]) });
+  tpl = tpl.replace(/__TPK_GROUPS__/g, () => JSON.stringify(groups.length ? groups : [['g0.tpk', G_GZIP]]));
 
   if (!opts.minify) return tpl;
   // 最小化：内联脚本过压缩器，HTML 骨架去过注释/空白
@@ -144,30 +215,39 @@ export function renderLoaderHtml(template, files, groups, opts = {}) {
 }
 
 export const LOADER_JS = 'tpk-loader.js'; // 多页站点共享的引导脚本
+export const BASE_JS = 'tpk-base.js'; // 多页站点：内嵌的首屏卷（base64），只在整体重打时变
 
 /**
  * 链上入口文件。单页站点：只有 index.html（内联引导段）。
  * 多页站点：内核对有扩展名的路径不走 fallback（SPEC §6），档案里的 page2.html 直接访问会 404，
  * 所以每个 HTML 页面在原路径放一个极小入口（~150B：本页标题 + TPK 路由提示 + 引用共享
  * tpk-loader.js），引导段只上链一份。
- * @param {{ pages?: boolean }} [opts] pages：强制多页/单页入口；缺省按 HTML 页数（>1 即多页）
+ * 多页站点内嵌的首屏卷放进 tpk-base.js（var TPKB = { 卷名: base64 }，卷表里该项第 3 位记 1）：
+ * 增量更新只改 tpk-loader.js 里的卷表，tpk-base.js 不变、不重传；查看器预取全部 .js、网关下浏览器并行取
+ * 两个脚本，所以不多一次串行读链。单页站点内嵌在 index.html 里（只有它这一个文件，别处放就得多读一次）。
+ * @param {{ pages?: boolean, baseFile?: Set<string> }} [opts] pages：强制多页/单页入口；缺省按 HTML 页数（>1 即多页）
+ *   baseFile：放进 tpk-base.js 的内嵌卷（增量时沿用基准的，见 incremental.resolveBaseFile）；缺省 = 全部内嵌卷（整体打包）
  *   其余同 renderLoaderHtml
  * @returns {Promise<Array<{ path: string, text: string }>>}
  */
 export async function renderEntries(template, files, groups, opts = {}) {
-  const html = await renderLoaderHtml(template, files, groups, opts);
   const pages = files.filter((f) => /\.html?$/i.test(f.path)).map((f) => f.path);
-  if (!(opts.pages ?? pages.length > 1)) return [{ path: 'index.html', text: html }];
-  if (files.some((f) => f.path === LOADER_JS)) throw new Error(`站点自带 ${LOADER_JS}，与 TapePack 引导脚本重名`);
+  if (!(opts.pages ?? pages.length > 1)) return [{ path: 'index.html', text: await renderLoaderHtml(template, files, groups, opts) }];
+  for (const own of [LOADER_JS, BASE_JS]) if (files.some((f) => f.path === own)) throw new Error(`站点自带 ${own}，与 TapePack 引导脚本重名`);
+  const inBase = opts.baseFile ?? new Set(groups.filter((g) => typeof g[2] === 'string').map((g) => g[0]));
+  const baseVols = groups.filter((g) => typeof g[2] === 'string' && inBase.has(g[0]));
+  const html = await renderLoaderHtml(template, files, groups.map((g) => (baseVols.includes(g) ? [g[0], g[1], 1] : g)), opts);
   const m = html.match(/<script>([\s\S]*?)<\/script>/);
   const td = new TextDecoder();
   const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const out = [{ path: LOADER_JS, text: m[1].trim() + '\n' }];
+  if (baseVols.length) out.push({ path: BASE_JS, text: 'var TPKB=' + JSON.stringify(Object.fromEntries(baseVols.map((g) => [g[0], g[2]]))) + ';\n' });
   for (const f of files) {
     if (!pages.includes(f.path)) continue;
     const root = '../'.repeat(f.path.split('/').length - 1);
     const t = td.decode(f.bytes).match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const tag = '<script>var TPK=' + JSON.stringify([f.path, root]) + '</script><script src="' + root + LOADER_JS + '"></script>';
+    const tag = (baseVols.length ? '<script src="' + root + BASE_JS + '"></script>' : '')
+      + '<script>var TPK=' + JSON.stringify([f.path, root]) + '</script><script src="' + root + LOADER_JS + '"></script>';
     out.push({ path: f.path, text: html.replace(m[0], () => tag).replace(/<title>[\s\S]*?<\/title>/, () => '<title>' + esc(t ? t[1].trim().slice(0, 120) : '') + '</title>') });
   }
   return out;
@@ -180,7 +260,8 @@ export async function renderEntries(template, files, groups, opts = {}) {
  *   worker  —— Worker 拦截（站点脚本出现 Worker( 或 import.meta.url）
  *   modules —— ES 模块图：相对 import 改写 + import map + import.meta（站点有 ES 模块语法）
  *   runtime —— 运行时资源地址映射 setAttribute/属性/XHR（站点有任何脚本）
- * @param {{ worker?: boolean, modules?: boolean, runtime?: boolean }} [opts] 强制保留/剥离
+ *   lazy    —— 延后卷：挂起还没到的文件、到了再补（会分出延后卷时，见 needsLazyRuntime；增量基准里已有延后卷时调用方强制保留）
+ * @param {{ worker?: boolean, modules?: boolean, runtime?: boolean, lazy?: boolean }} [opts] 强制保留/剥离
  */
 export function renderBootJs(template, files, opts = {}) {
   const m = template.match(BOOT_RE);
@@ -189,14 +270,36 @@ export function renderBootJs(template, files, opts = {}) {
     WORKER: opts.worker ?? usesWorker(files),
     MOD: opts.modules ?? usesModules(files),
     RT: opts.runtime ?? usesScripts(files),
+    LAZY: opts.lazy ?? needsLazyRuntime(files),
   };
-  let js = m[1];
+  return stripSections(m[1], keep);
+}
+
+/** 可选段：/*TPK_<名>{*\/ … /*}TPK_<名>*\/ 保留时只去掉标记，否则整段删除 */
+function stripSections(js, keep) {
   for (const [tag, on] of Object.entries(keep)) {
     js = on
       ? js.replace(new RegExp(`/\\*(TPK_${tag}\\{|\\}TPK_${tag})\\*/`, 'g'), '')
       : js.replace(new RegExp(`/\\*TPK_${tag}\\{\\*/[\\s\\S]*?/\\*\\}TPK_${tag}\\*/`, 'g'), '');
   }
   return js;
+}
+
+/** 渲染段里延后卷支持的标志串（剥离后不再出现）：装配时据此确认带延后卷的产物配的是带支持的渲染段 */
+export const LAZY_RUNTIME_MARK = 'data-tpkp-';
+
+/**
+ * 这批文件分卷后会不会出现延后卷（与 buildOutputs 同一套门槛）。站点文件的超集判断：分片前的大文件、
+ * 增量层只含部分文件时都只会更少，所以「不会」是可靠的，渲染段据此剥离延后支持。
+ * @param {{ lazy?: boolean | Set<string>, lazyTextMin?: number, lazyStoredMin?: number }} [opts]
+ */
+export function needsLazyRuntime(files, opts = {}) {
+  if (opts.lazy === false) return false;
+  const lazy = opts.lazy instanceof Set ? opts.lazy : classifyLazy(files);
+  if (!lazy.size) return false;
+  const { text, stored } = splitGroups(files.filter((f) => lazy.has(f.path)));
+  const sum = (a) => a.reduce((s, f) => s + f.bytes.length, 0);
+  return sum(text) >= (opts.lazyTextMin ?? LAZY_TEXT_MIN) || sum(stored) >= (opts.lazyStoredMin ?? LAZY_STORED_MIN);
 }
 
 const SCRIPT_FILE = /\.(m?js)$/i;

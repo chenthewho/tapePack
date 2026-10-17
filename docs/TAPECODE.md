@@ -29,8 +29,10 @@ TapePack 产物 zip 据此约定：
 ├── index.html                ← 根目录 = 全部上链文件，原样上传
 ├── page2.html                   （多页站点：每个 HTML 页一个入口）
 ├── tpk-loader.js                （多页站点：共享引导脚本）
-├── g0.tpk / g0b.tpk …           （文本档案卷）
-├── g1.tpk / g1b.tpk …           （存储档案卷）
+├── tpk-base.js                  （多页站点：内嵌的首屏档案，小站才有）
+├── g0.tpk / g0b.tpk …           （首屏文本档案卷；小站内嵌进入口，没有这个文件）
+├── g1.tpk / g1b.tpk …           （首屏存储档案卷）
+├── g2.tpk / g3.tpk …            （延后档案卷：懒加载路由 / 图片媒体，首屏不等它们）
 └── .tapepack/report.json     ← 报告：以 . 开头，TapeCode 不导入、不上链
 ```
 

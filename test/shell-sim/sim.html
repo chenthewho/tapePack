@@ -23,7 +23,7 @@
 const SITE = new URLSearchParams(location.search).get('site') || 'site';
 const manifest = await (await fetch('/' + SITE + '/tpack-manifest.json')).json();
 const entries = manifest.entries || ['index.html']; // 多页站点：每页入口 + tpk-loader.js
-const packedPaths = manifest.single ? entries : [...entries, ...manifest.groups.map((g) => g.path)];
+const packedPaths = manifest.single ? entries : [...entries, ...manifest.groups.filter((g) => !g.embedded).map((g) => g.path)];
 const files = new Map();
 for (const p of packedPaths) {
   const r = await fetch('/' + SITE + '/' + p);

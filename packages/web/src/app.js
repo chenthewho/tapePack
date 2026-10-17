@@ -93,7 +93,7 @@ export class Component extends DCLogic {
       secWorks: '工作原理', worksH2: '先压缩，再上传到链上。',
       w1t: '你的站点', w1d: 'HTML、JS、CSS、图片，原样拖进来。',
       w2v: '剪枝 · 合并 · gzip', w2t: '浏览器内压缩', w2d: '去掉没用到的文件，其余打包压缩，无损。',
-      archive: '.tpk 档案', w3t: '只把压缩包传到链上', w3d: '一个约 3 KB 的引导页，加一个压缩档案。',
+      archive: '.tpk 档案', w3t: '只把压缩包传到链上', w3d: '一个几 KB 的引导页，加压缩档案；小站点的档案直接放进引导页。',
       w4t: '打开时自动解压', w4d: '浏览器原生解压，页面和原来一模一样。',
       fA: '上传费用 ≈ ', fB: '数据大小', fC: ' × 每字节单价 + ', fD: '文件数', fE: ' × 每个文件的固定开销',
       fNote: '每字节约 216 gas · 每个文件（每 24 KB 一段）另加约 7.7 万 gas · gas 是链上的计费单位，按当时的 gas 价格和币价折算成钱 · L2 另计 L1 数据费',
@@ -107,6 +107,7 @@ export class Component extends DCLogic {
         ['我的文件会传到你们的服务器吗？', '不会。压缩全部在你的浏览器里完成。TapePack 本身就整站部署在 DeWEB 上：每一个文件都存在链上，任何人都能按站点名逐字节读出、核对 SHA-256，每次更新都是一笔可追溯的链上交易。没有后端服务器，也就没有接收文件的地方——没有黑盒，透明可审查。'],
         ['省多少是怎么算的？', '费用由两部分组成：数据大小（每字节约 216 gas）和文件数量（每个文件约 7.7 万 gas 的固定开销）。TapePack 压缩体积、合并小文件，两部分一起降。gas 是链上的计费单位，按当时的 gas 价格和币价折算成钱，以实际交易为准。'],
         ['已经在链上的站点能用吗？', '能。输入站点地址读取链上文件，压缩后只重传变化的部分。'],
+        ['压缩后打开会变慢吗？', '不会，多数情况更快。链上网站慢在一次次读链（每读一个文件都要多家节点核对，公共节点上约 1 秒），而不是解压。TapePack 让页面先出来、图片和懒加载页面随后补上；小站点把档案直接放进引导页，打开时少读一次链。模拟读链时，图片多的站点首屏从 7 秒缩到 1.3 秒，小站点从 3.7 秒缩到 2.5 秒。'],
       ],
       ctaA: '按下 ', ctaB: '，', ctaC: '开始省钱。',
       docs: '文档', bench: '基准报告',
@@ -202,7 +203,7 @@ export class Component extends DCLogic {
       adPrunedTag: ' · 剪枝', adOutHead: (n, s) => '用 TapePack 上链的文件 ' + n + ' 个 · ' + s, adTapeTitle: '这个站点已经用 TapePack 压缩过',
       adTapeLine: (n, size, chain, name) => name + ' · ' + chain + ' · 链上 ' + n + ' 个文件 · ' + size,
       adTapeHint: '更新时拖入新版本，上传时自动只传变化的部分。', adTapeGo: '去压缩新版本 →',
-      grp: { loader: '自解压入口：浏览器原生解压，无需外壳支持', page: '页面入口：几百字节，让这个页面可以直接打开', shared: '共享引导脚本：各页面入口共用', text: '文本档案：HTML / JS / CSS 合并后 gzip', stored: '存储档案：图片、字体、wasm 等原样保存' },
+      grp: { loader: '自解压入口：浏览器原生解压，无需外壳支持', page: '页面入口：几百字节，让这个页面可以直接打开', shared: '共享引导脚本：各页面入口共用', text: '文本档案：HTML / JS / CSS 合并后 gzip', stored: '存储档案：图片、字体、wasm 等原样保存', lazyText: '延后档案（懒加载路由）：首屏不等它，用到时再取', lazyStored: '延后档案（图片 / 媒体）：页面先出来，图片随后补上', embedded: '；首屏档案已内嵌，打开时少读一次链', base: '首屏档案（内嵌）：各页面入口共用，与引导脚本同一轮读取；更新网站时通常不变' },
     };
     const en = {
       homeAria: 'TapePack home', navAria: 'Main navigation', idxAria: 'Section index', langLabel: 'Language', footAria: 'Footer',
@@ -227,7 +228,7 @@ export class Component extends DCLogic {
       secWorks: 'How it works', worksH2: 'Compress first, then upload.',
       w1t: 'Your site', w1d: 'HTML, JS, CSS and images, dropped in as-is.',
       w2v: 'Prune · Merge · gzip', w2t: 'Compressed in your browser', w2d: 'Unused files are dropped; the rest is bundled and compressed losslessly.',
-      archive: '.tpk archive', w3t: 'Only the archive goes on-chain', w3d: 'A ~3 KB loader page plus one compressed archive.',
+      archive: '.tpk archive', w3t: 'Only the archive goes on-chain', w3d: 'A few-KB loader page plus the compressed archive; for small sites the archive sits inside the loader page.',
       w4t: 'Unpacked on open', w4d: 'The browser decompresses it natively — the page looks exactly the same.',
       fA: 'Upload fee ≈ ', fB: 'data size', fC: ' × price per byte + ', fD: 'file count', fE: ' × fixed cost per file',
       fNote: '≈216 gas per byte · ≈77,000 gas extra per file (per 24 KB chunk) · gas is the chain’s billing unit, converted to money at the current gas price and token price · L2s add an L1 data fee',
@@ -241,6 +242,7 @@ export class Component extends DCLogic {
         ['Are my files sent to your servers?', 'No. Everything is compressed in your browser. TapePack itself is deployed entirely on DeWEB: every file lives on-chain, anyone can read it byte for byte by site name and check its SHA-256, and every update is a traceable on-chain transaction. There is no backend server, so there is nowhere for your files to go — no black box, fully transparent and auditable.'],
         ['How are the savings calculated?', 'Fees have two parts: data size (≈216 gas per byte) and file count (≈77,000 gas fixed cost per file). TapePack shrinks the data and merges small files, cutting both. Gas is the chain’s billing unit, converted to money at the current gas price and token price; actual transactions may vary.'],
         ['Does it work for sites already on-chain?', 'Yes. Enter the site address to read its on-chain files; after compression, only the parts that changed are re-uploaded.'],
+        ['Will the site open slower after compression?', 'No — usually faster. On-chain sites are slow because of chain reads (every file is cross-checked by several nodes, about a second each on public nodes), not because of decompression. TapePack shows the page first and fills in images and lazy-loaded pages after; small sites carry their archive inside the loader page, so opening takes one less chain read. In a simulated chain read, an image-heavy site\'s first screen went from 7 s to 1.3 s and small sites from 3.7 s to 2.5 s.'],
       ],
       ctaA: 'Press ', ctaB: ',', ctaC: 'start saving.',
       docs: 'Docs', bench: 'Benchmarks',
@@ -336,7 +338,7 @@ export class Component extends DCLogic {
       adPrunedTag: ' · pruned', adOutHead: (n, s) => n + ' files to upload with TapePack · ' + s, adTapeTitle: 'This site is already compressed with TapePack',
       adTapeLine: (n, size, chain, name) => name + ' · ' + chain + ' · ' + n + ' files on-chain · ' + size,
       adTapeHint: 'To update, drop in the new version — only the changed parts are uploaded.', adTapeGo: 'Compress the new version →',
-      grp: { loader: 'Self-extracting entry: native browser decompression, no shell support needed', page: 'Page entry: a few hundred bytes so this page opens directly', shared: 'Shared loader script used by every page entry', text: 'Text archive: HTML / JS / CSS merged and gzipped', stored: 'Stored archive: images, fonts, wasm kept as-is' },
+      grp: { loader: 'Self-extracting entry: native browser decompression, no shell support needed', page: 'Page entry: a few hundred bytes so this page opens directly', shared: 'Shared loader script used by every page entry', text: 'Text archive: HTML / JS / CSS merged and gzipped', stored: 'Stored archive: images, fonts, wasm kept as-is', lazyText: 'Deferred archive (lazy routes): the first screen does not wait for it; fetched when needed', lazyStored: 'Deferred archive (images / media): the page shows first, images fill in after', embedded: '; first-screen archive embedded, one less chain read on open', base: 'First-screen archive (embedded): shared by every page entry and read together with the loader; usually unchanged when you update' },
     };
     return { zh, en };
   }

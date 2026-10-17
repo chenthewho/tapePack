@@ -7,11 +7,11 @@ import * as esbuild from 'esbuild-wasm';
 import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
 import { unzipSync, zipSync, strToU8 } from 'fflate';
 import { encodeTpk, extractAll } from '@tapepack/core/src/tpk.mjs';
-import { renderEntries, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from '@tapepack/core/src/assemble.mjs';
+import { renderEntries, renderBootJs, splitBigFiles, needsLazyRuntime, BOOT_PATH, G_LAZY } from '@tapepack/core/src/assemble.mjs';
+import { assembleArchive } from '@tapepack/core/src/archive.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
-import { planDelta } from '@tapepack/core/src/incremental.mjs';
 import loaderTemplate from '@tapepack/core/src/loader-template.html?raw';
 
 let esbuildReady = null;
@@ -208,18 +208,19 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
   onProgress({ stage: 'archive', status: 'run', pct: 5 });
   const { files: splitFiles, splits } = splitBigFiles(optimized);
   // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
-  const boot = await es.transform(renderBootJs(loaderTemplate, optimized), { minify: true, target: 'es2020' });
-  splitFiles.unshift({ path: BOOT_PATH, bytes: enc.encode(boot.code) });
+  // 延后支持只在会分出延后卷时保留；增量基准（链上）里已有延后卷时在 assembleIncremental 里重建渲染段
+  const lazyRuntime = !single && needsLazyRuntime(optimized);
+  splitFiles.unshift({ path: BOOT_PATH, bytes: await bootBytes(optimized, lazyRuntime) });
   onProgress({ stage: 'archive', status: 'run', pct: 30 });
   // 组装所需的中间结果留给增量更新复用（选好容器后按链上现有档案重新组装，见 assembleIncremental）
-  const prepared = { optimized, splitFiles, single };
-  const { deliverables, groups } = await assembleSite(prepared);
+  const prepared = { optimized, splitFiles, single, lazyRuntime };
+  const { deliverables, groups, embedded } = await assembleSite(prepared);
   const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
   onProgress({ stage: 'archive', status: 'done', pct: 100, bytes: after });
 
   // 4) 校验：把档案解回来，逐个比对文件（站点文件 + loader 渲染段）
   onProgress({ stage: 'verify', status: 'run' });
-  await verifyArchive(deliverables, splitFiles, single);
+  await verifyArchive(deliverables, embedded, splitFiles, single);
   onProgress({ stage: 'verify', status: 'done' });
   // 原样上链的费用按原始输入算（剪枝前）
   const naive = estimateGasForFiles(rawFiles.map((f) => ({ path: f.path, bytes: f.bytes })));
@@ -241,11 +242,11 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
   return { outputs: deliverables, report, groups, prepared };
 }
 
-/** 产物自检：各卷解出的条目与组装前的文件逐字节一致 */
-async function verifyArchive(deliverables, splitFiles, single) {
+/** 产物自检：各卷（含内嵌进入口的卷）解出的条目与组装前的文件逐字节一致 */
+async function verifyArchive(deliverables, embedded, splitFiles, single) {
   if (single) return; // 单文件模式档案内嵌在 loader 里，组装时已经过编码，这里不重复
   const got = new Map();
-  for (const o of deliverables) {
+  for (const o of [...embedded, ...deliverables]) {
     if (!/\.tpk$/.test(o.path)) continue;
     const inner = o.group === 'text' ? await gunzipU8(o.bytes) : o.bytes;
     for (const [p, b] of extractAll(inner)) got.set(p, b);
@@ -256,22 +257,29 @@ async function verifyArchive(deliverables, splitFiles, single) {
   }
 }
 
+/** loader 渲染段（最小化后的字节） */
+async function bootBytes(optimized, lazy) {
+  const es = await esb();
+  return enc.encode((await es.transform(renderBootJs(loaderTemplate, optimized, { lazy }), { minify: true, target: 'es2020', charset: 'utf8' })).code);
+}
+
 async function minifyLoader(tpl) {
   const es = await esb();
   const m = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
-  if (m) { const r = await es.transform(m[1], { minify: true, target: 'es2020' }); tpl = tpl.replace(m[0], '<script>' + r.code + '</script>'); }
+  if (m) { const r = await es.transform(m[1], { minify: true, target: 'es2020', charset: 'utf8' }); tpl = tpl.replace(m[0], '<script>' + r.code + '</script>'); }
   return minifyHtml(tpl);
 }
 
-/** 档案卷 + loader 入口。layer 给定时（增量）直接用它的卷与卷表，否则整体分卷 */
-async function assembleSite({ optimized, splitFiles, single }, layer = null) {
-  const { outputs: groupOutputs, groups } = layer || await buildOutputs(splitFiles, { gzip: gzipU8 });
-  const outputs = [...groupOutputs];
-  const groupBytes = outputs.map((o) => o.bytes);
+/** 档案卷 + loader 入口（与 CLI 同一套编排：首屏分卷 → 整体或增量 → 小首屏卷内嵌）。base 给定时按它做增量 */
+async function assembleSite({ optimized, splitFiles, single }, base = null) {
+  const r = await assembleArchive(splitFiles, { gzip: gzipU8, gunzip: gunzipU8, single, base });
+  const outputs = [...r.outputs];
   // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
-  const loaderEntries = await renderEntries(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify: minifyLoader });
+  // 增量时多页站点的 tpk-base.js 照基准重写（内容不变就不重传）
+  const baseFile = r.incremental && r.incremental.mode !== 'full' ? base.baseFile || new Set() : undefined;
+  const loaderEntries = await renderEntries(loaderTemplate, optimized, r.groups, { minify: minifyLoader, baseFile });
   outputs.unshift(...loaderEntries.map((e) => ({ path: e.path, bytes: enc.encode(e.text), group: 'loader' })));
-  return { deliverables: single ? outputs.filter((o) => o.group === 'loader') : outputs, groups };
+  return { deliverables: single ? outputs.filter((o) => o.group === 'loader') : outputs, groups: r.groups, embedded: r.embedded, incremental: r.incremental };
 }
 
 export async function gunzipU8(u8) {
@@ -284,9 +292,12 @@ export async function gunzipU8(u8) {
  */
 export async function assembleIncremental(prepared, base) {
   if (prepared.single || !base) return { mode: 'full', reason: prepared.single ? '单文件模式不支持增量' : '链上没有可增量的档案', outputs: null };
-  const inc = await planDelta(prepared.splitFiles, base, { gzip: gzipU8, gunzip: gunzipU8 });
+  if (!prepared.lazyRuntime && base.groups.some((g) => g[1] & G_LAZY && !g[2])) {
+    const splitFiles = [{ path: BOOT_PATH, bytes: await bootBytes(prepared.optimized, true) }, ...prepared.splitFiles.filter((f) => f.path !== BOOT_PATH)];
+    prepared = { ...prepared, splitFiles, lazyRuntime: true };
+  }
+  const { deliverables, incremental: inc } = await assembleSite(prepared, base);
   if (inc.mode === 'full') return { ...inc, outputs: null };
-  const { deliverables } = await assembleSite(prepared, inc);
   return { ...inc, outputs: deliverables };
 }
 

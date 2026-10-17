@@ -5,7 +5,8 @@
 //   CHROME=/path/to/chrome node scripts/sandbox-check.mjs
 //
 // 检查项：sim.html 13 项（双文件 / 单文件各 RUNS 次，默认 3）；test/out-bench 下各站点渲染无错误、无 CSP 违规；
-// vite-react / vite-vue 首页数据 + 懒加载路由（动态 CSS 与大图；Vue 静态 HTML 字符串里的图片）；tool 站点「计算」后 Worker 取回分片 wasm。
+// vite-react / vite-vue 首页数据 + 懒加载路由（动态 CSS 与大图；Vue 静态 HTML 字符串里的图片）；tool 站点「计算」后 Worker 取回分片 wasm；
+// 延后卷样例（test/fixture-lazy）沙盒（加读链延迟）与真域名直开两种外壳下各种引用方式。
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -89,10 +90,11 @@ const BENCH = path.join(ROOT, 'test/out-bench');
 const sites = fs.existsSync(BENCH) ? fs.readdirSync(BENCH).filter((n) => fs.existsSync(path.join(BENCH, n, 'tpack-manifest.json'))) : [];
 if (!sites.length) console.log('（test/out-bench 为空：先运行 node scripts/gen-fixtures.mjs && node scripts/benchmark.mjs）');
 for (const site of sites) {
-  await open(`/preview.html?site=${site}`);
+  // 延后卷样例加读链延迟：首屏卷内嵌、延后卷晚到，站点代码跑在「文件还没到」的窗口里
+  await open(`/preview.html?site=${site}${site.startsWith('lazy') ? '&rtt=400' : ''}`);
   const st = await until(async () => { const v = await evalIn('JSON.stringify(window.__preview || null)'); const p = v && JSON.parse(v); return p && (p.rendered || p.error) ? p : null; }, 30000);
   check(`渲染 ${site}`, !!st?.rendered && !st.error && !st.csp.length, st ? (st.error || (st.csp.length ? 'CSP: ' + st.csp.join(',') : st.title)) : 'timeout');
-  if (site === 'vite-react') {
+  if (site.startsWith('vite-react')) {
     const r = await inFrame(`(async () => {
       const q = (s) => document.querySelector(s);
       for (let i = 0; i < 40 && !/40/.test(q('#count')?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 250));
@@ -103,9 +105,9 @@ for (const site of sites) {
       return JSON.stringify({ home, hero: img?.naturalWidth, radius: img && getComputedStyle(img).borderRadius });
     })()`);
     const v = r && JSON.parse(r);
-    check('vite-react 数据 + 懒加载路由', !!v && /40/.test(v.home) && v.hero > 0 && v.radius === '12px', r || 'no frame');
+    check(`${site} 数据 + 懒加载路由`, !!v && /40/.test(v.home) && v.hero > 0 && v.radius === '12px', r || 'no frame');
   }
-  if (site === 'vite-vue') {
+  if (site.startsWith('vite-vue')) {
     const r = await inFrame(`(async () => {
       const q = (s) => document.querySelector(s);
       const go = async (p, sel) => { history.pushState(null, '', location.origin + p); dispatchEvent(new PopStateEvent('popstate'));
@@ -119,7 +121,18 @@ for (const site of sites) {
       return JSON.stringify({ home, color, staticImg, hero: img?.naturalWidth, radius: img && getComputedStyle(img).borderRadius });
     })()`);
     const v = r && JSON.parse(r);
-    check('vite-vue 数据 + scoped 样式 + 静态 HTML 图片 + 懒加载路由', !!v && /40/.test(v.home) && v.color === 'rgb(1, 2, 3)' && v.staticImg > 0 && v.hero > 0 && v.radius === '12px', r || 'no frame');
+    check(`${site} 数据 + scoped 样式 + 静态 HTML 图片 + 懒加载路由`, !!v && /40/.test(v.home) && v.color === 'rgb(1, 2, 3)' && v.staticImg > 0 && v.hero > 0 && v.radius === '12px', r || 'no frame');
+  }
+  if (site.startsWith('lazy')) {
+    const r = await inFrame(`(async () => {
+      for (let i = 0; i < 80 && !window.__lazyResults; i++) await new Promise((r) => setTimeout(r, 250));
+      return JSON.stringify(window.__lazyResults || null);
+    })()`);
+    const v = r && JSON.parse(r);
+    const imgs = v && ['a', 's', 'ins', 'set', 'attr', 'tc'].every((k) => v['img_' + k] === 1);
+    check(`${site} 延后卷：img / srcset / 插入 / 模板克隆 / 赋值 / fetch / XHR / 懒加载模块 / 路由样式`, !!v && imgs && v.css === 'rgb(1, 2, 3)' && v.cssBg && v.fetchLazy === 70 && v.xhrLazy === 70
+      && v.route === 'shared-ok+dep-ok+meta-ok' && v.routeCss === 'rgb(4, 5, 6)' && v.routeBg && v.marks === 0
+      && (site !== 'lazy-embed' || v.pendingAtStart), r || 'no frame');
   }
   if (site === 'tool') {
     const r = await inFrame(`(async () => {
@@ -131,6 +144,15 @@ for (const site of sites) {
     })()`);
     check('tool Worker 取回分片 wasm', /"bytes":9449529.*"ok":true/.test(r || ''), (r || 'no frame').slice(0, 80));
   }
+}
+
+// —— 3) 真域名直开（与 SW 网关 / 扩展同类：页面在真实来源下，fetch 直接打到服务器）——
+for (const site of ['lazy', 'lazy-embed'].filter((n) => sites.includes(n))) {
+  await open(`/p/${site}/index.html`);
+  const r = await until(() => evalIn('JSON.stringify(window.__lazyResults || null)').then((v) => (v && v !== 'null' ? v : null)), 30000);
+  const v = r && JSON.parse(r);
+  const imgs = v && ['a', 's', 'ins', 'set', 'attr', 'tc'].every((k) => v['img_' + k] === 1);
+  check(`直开 ${site} 延后卷全部引用`, !!v && imgs && v.fetchLazy === 70 && v.xhrLazy === 70 && v.route === 'shared-ok+dep-ok+meta-ok' && v.routeCss === 'rgb(4, 5, 6)' && v.marks === 0, r || 'timeout');
 }
 
 const failed = results.filter((r) => !r.ok);

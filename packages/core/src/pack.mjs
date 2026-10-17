@@ -8,9 +8,10 @@ import { transform } from 'esbuild';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
-import { renderEntries, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from './assemble.mjs';
+import { renderEntries, renderBootJs, splitBigFiles, needsLazyRuntime, BOOT_PATH, G_GZIP, G_LAZY } from './assemble.mjs';
 import { pruneUnreferenced } from './prune.mjs';
-import { planDelta } from './incremental.mjs';
+import { parseLoaderGroups, volumesOf, resolveBaseFile } from './incremental.mjs';
+import { assembleArchive } from './archive.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
   const out = [];
@@ -47,7 +48,7 @@ export function outputsFromDir(dir) {
   }
   const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
   const kept = new Set(m.kept || []);
-  return [...(m.entries || ['index.html']), ...(m.single ? [] : m.groups.map((g) => g.path))].map((n) => {
+  return [...(m.entries || ['index.html']), ...(m.single ? [] : m.groups.filter((g) => !g.embedded).map((g) => g.path))].map((n) => {
     const f = path.join(dir, n);
     if (fs.existsSync(f)) return { path: n, bytes: new Uint8Array(fs.readFileSync(f)), ...(kept.has(n) ? { keep: true } : {}) };
     if (kept.has(n)) return { path: n, keep: true }; // 增量保留卷：链上已有，不上传、也不得删除
@@ -59,11 +60,18 @@ export function outputsFromDir(dir) {
 export function baseFromDir(dir) {
   const m = JSON.parse(fs.readFileSync(path.join(dir, 'tpack-manifest.json'), 'utf8'));
   if (m.single) return null;
-  const groups = m.groups.map((g) => [g.path, g.gzip ? 1 : 0]);
-  // 目录里没有字节的保留卷（链上增量时未下载的存储卷）只给路径，由文本层里的存储卷索引还原
-  return { groups, volumes: groups.map(([p, gz]) => {
-    const f = path.join(dir, p);
-    return fs.existsSync(f) ? { path: p, gz, bytes: new Uint8Array(fs.readFileSync(f)) } : { path: p, gz };
+  // 卷表以入口里的为准（内嵌卷的 base64 只在入口 / tpk-base.js 里）；读不到再按清单
+  const entry = (m.entries || ['index.html']).find((e) => e === 'tpk-loader.js') || 'index.html';
+  const ef = path.join(dir, entry), bf = path.join(dir, 'tpk-base.js');
+  const raw = (fs.existsSync(ef) && parseLoaderGroups(fs.readFileSync(ef, 'utf8')))
+    || m.groups.map((g) => [g.path, (g.gzip ? G_GZIP : 0) | (g.lazy ? G_LAZY : 0)]);
+  const resolved = resolveBaseFile(raw, fs.existsSync(bf) ? fs.readFileSync(bf, 'utf8') : null);
+  if (!resolved) return null;
+  const { groups, baseFile } = resolved;
+  // 目录里没有字节的保留卷（链上增量时未下载的存储卷 / 延后卷）只给路径，由卷索引还原
+  return { groups, baseFile, volumes: volumesOf(groups).map((v) => {
+    const f = path.join(dir, v.path);
+    return v.bytes || !fs.existsSync(f) ? v : { ...v, bytes: new Uint8Array(fs.readFileSync(f)) };
   }) };
 }
 
@@ -78,7 +86,9 @@ export function isTapePackOutput(files) {
  * @param {string} siteDir 源站点目录
  * @param {string} outDir 产物目录（覆写）
  * @param {{ preset?: 'fast'|'balanced'|'max', single?: boolean, gzipLevel?: number,
- *           minifyLoader?: boolean, lossyImageAsWebp?: boolean, title?: string }} [opts]
+ *           minifyLoader?: boolean, lossyImageAsWebp?: boolean, title?: string,
+ *           lazy?: boolean, embedMax?: number, lazyTextMin?: number, lazyStoredMin?: number }} [opts]
+ *   lazy：首屏分卷（缺省开：图片 / 懒加载路由进延后卷，首屏不等）；embedMax：小首屏卷内嵌进入口的上限（0 关闭）
  */
 export async function pack(siteDir, outDir, opts = {}) {
   if (fs.existsSync(outDir)) fs.rmSync(outDir, { recursive: true });
@@ -110,33 +120,37 @@ export async function pack(siteDir, outDir, opts = {}) {
   const { files: splitFiles, splits } = splitBigFiles(files, splitThreshold);
   // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
   const template = fs.readFileSync(new URL('./loader-template.html', import.meta.url), 'utf8');
-  let bootJs = renderBootJs(template, files, { worker: opts.worker });
-  if (opts.minifyLoader !== false) bootJs = (await transform(bootJs, { minify: true, target: 'es2020' })).code;
+  // 延后支持：会分出延后卷、或增量基准里已有延后卷时保留
+  const baseLazy = !!opts.base?.groups?.some((g) => g[1] & G_LAZY && !g[2]);
+  const lazyRuntime = !opts.single && (baseLazy || needsLazyRuntime(files, opts));
+  let bootJs = renderBootJs(template, files, { worker: opts.worker, lazy: lazyRuntime });
+  if (opts.minifyLoader !== false) bootJs = (await transform(bootJs, { minify: true, target: 'es2020', charset: 'utf8' })).code;
   splitFiles.unshift({ path: BOOT_PATH, bytes: new TextEncoder().encode(bootJs) });
   const level = opts.gzipLevel ?? 9;
   const gzip = (u8) => Promise.resolve(new Uint8Array(gzipSync(u8, { level, mtime: 0 })));
-  // 增量：有现有档案（opts.base，见 baseFromDir / onchain.fetchBase）时只把变化的文件打成增量卷，旧卷原样保留
-  const incremental = opts.base && !opts.single
-    ? await planDelta(splitFiles, opts.base, { gzip, gunzip: (u8) => Promise.resolve(new Uint8Array(gunzipSync(u8))) })
-    : null;
-  const { outputs: groupOutputs, groups } = incremental && incremental.mode !== 'full'
-    ? incremental
-    : await buildOutputs(splitFiles, { gzip });
+  // 首屏分卷 + 增量（有现有档案 opts.base 时只把变化的文件打成增量卷，旧卷原样保留，见 baseFromDir / onchain.fetchBase）
+  // + 小首屏卷内嵌进入口
+  const { outputs: groupOutputs, groups, incremental } = await assembleArchive(splitFiles, {
+    gzip, gunzip: (u8) => Promise.resolve(new Uint8Array(gunzipSync(u8))),
+    single: !!opts.single, base: opts.base, lazy: opts.lazy, embedMax: opts.embedMax,
+    lazyTextMin: opts.lazyTextMin, lazyStoredMin: opts.lazyStoredMin,
+  });
   const outputs = groupOutputs.map((o) => ({ ...o, contentType: 'application/octet-stream' }));
-  const groupBytes = outputs.map((o) => o.bytes);
 
   const minify = opts.minifyLoader === false
     ? undefined
     : async (tpl) => {
         const m = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
         if (m) {
-          const r = await transform(m[1], { minify: true, target: 'es2020' });
+          const r = await transform(m[1], { minify: true, target: 'es2020', charset: 'utf8' });
           tpl = tpl.replace(m[0], '<script>' + r.code + '</script>');
         }
         return minifyHtml(tpl).replace(/<!doctype html>/i, '<!doctype html>');
       };
   // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
-  const entries = await renderEntries(template, files, groups, { embed: opts.single ? groupBytes : null, minify, title: opts.title, pages: opts.pages });
+  // 增量时多页站点的 tpk-base.js 照基准重写（内容不变就不重传）
+  const baseFile = incremental && incremental.mode !== 'full' ? opts.base.baseFile || new Set() : undefined;
+  const entries = await renderEntries(template, files, groups, { minify, title: opts.title, pages: opts.pages, baseFile });
   outputs.unshift(...entries.map((e) => ({
     path: e.path, bytes: new Uint8Array(Buffer.from(e.text, 'utf8')),
     contentType: /\.js$/.test(e.path) ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8', group: 'loader',
@@ -149,6 +163,11 @@ export async function pack(siteDir, outDir, opts = {}) {
   const kept = deliverables.filter((o) => o.keep).map((o) => o.path);
 
   const report = buildReport(rawFiles, files, deliverables.filter((o) => !o.keep), stages, opts, pruned, splits);
+  // 加载布局：哪些卷内嵌在入口里（不用再读链）、哪些是延后卷（首屏不等）
+  report.layout = {
+    volumes: groups.map(([p, flags, b64]) => ({ path: p, gzip: !!(flags & G_GZIP), lazy: !!(flags & G_LAZY), embedded: !!b64 })),
+    lazyBytes: outputs.filter((o) => o.lazy && o.bytes).reduce((s, o) => s + o.bytes.length, 0),
+  };
   if (incremental) {
     const { mode, reason, stats = {} } = incremental;
     report.incremental = { mode, reason, changed: stats.changed, removed: stats.removed, delta: stats.delta, deltaBytes: stats.deltaBytes, stale: stats.stale, kept };
@@ -159,7 +178,7 @@ export async function pack(siteDir, outDir, opts = {}) {
     entry: 'index.html',
     entries: outputs.filter((o) => o.group === 'loader').map((o) => o.path), // 链上入口文件（多页站点每页一个 + tpk-loader.js）
     single: !!opts.single,
-    groups: groups.map(([p, gz]) => ({ path: p, gzip: !!gz })),
+    groups: groups.map(([p, flags, b64]) => ({ path: p, gzip: !!(flags & G_GZIP), ...(flags & G_LAZY ? { lazy: true } : {}), ...(b64 ? { embedded: true } : {}) })),
     kept, // 增量：沿用链上已有、本次不上传的旧卷（目录里可能没有字节）
     splitFiles: splits.map((s) => ({ path: s.path, parts: s.parts })),
     files: files.map((f) => f.path),

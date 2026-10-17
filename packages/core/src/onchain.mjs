@@ -10,8 +10,8 @@ import { NETWORKS } from '../vendor/tapekit/config.js';
 import { formatName, parseInput } from '../vendor/tapekit/name.js';
 import { chainByKey, chainById, L1_FEE_ORACLE } from './chains.mjs';
 import { buildDeployPlan } from './deploy-plan.mjs';
-import { parseLoaderGroups } from './incremental.mjs';
-import { LOADER_JS, INDEX_PATH } from './assemble.mjs';
+import { parseLoaderGroups, volumesOf, resolveBaseFile } from './incremental.mjs';
+import { LOADER_JS, BASE_JS, INDEX_PATH, EMBED_MAX } from './assemble.mjs';
 import { extractAll } from './tpk.mjs';
 
 export const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
@@ -241,36 +241,51 @@ async function gunzipBytes(u8) {
 }
 
 /**
- * 增量基准：读链上 loader 入口里的卷表，再读各卷。只下载文本卷（gzip，通常很小）；存储卷（图片 / wasm 等大卷）
- * 若在同层文本卷的索引（INDEX_PATH）里有记录就不下载，只给路径（incremental.archiveState 按索引还原）。
- * 没有索引的旧档案退回整卷下载。不是 TapePack 站点、或单文件模式（档案内嵌、卷不在链上）时返回 null。
+ * 增量基准：读链上 loader 入口里的卷表（多页站点还有 tpk-base.js 里内嵌的首屏卷），再读各卷。只下载卷索引（INDEX_PATH，在每层的首屏文本卷里）没列出的卷——
+ * 首屏文本卷（gzip，通常很小）；存储卷与延后卷（图片 / wasm / 懒加载路由等）有索引就不下载，只给路径
+ * （incremental.archiveState 按索引还原）。内嵌在入口里的卷直接从卷表解出。没有索引的旧档案退回整卷下载。
+ * 不是 TapePack 站点、或单文件模式（档案整个内嵌在入口里）时返回 null。
  * @param {{ onProgress?: (p: { phase: string, path?: string, bytes?: number }) => void }} [opts]
- * @returns {Promise<{ groups, volumes, downloaded: number, skipped: number } | null>} downloaded / skipped：下载 / 免下载的卷字节数
+ * @returns {Promise<{ groups, volumes, baseFile: Set<string>, downloaded: number, skipped: number } | null>}
+ *   baseFile：内嵌在 tpk-base.js 里的卷（增量时沿用）；downloaded / skipped：下载 / 免下载的卷字节数
  */
 export async function fetchBase(ctx, container, opts = {}) {
   const prog = opts.onProgress || (() => {});
   const st = await siteState(ctx, container);
   const entry = st.files.has(LOADER_JS) ? LOADER_JS : st.files.has('index.html') ? 'index.html' : null;
   if (!entry) return null;
-  const groups = parseLoaderGroups(new TextDecoder().decode(await readSiteFile(ctx, container, entry, st.files.get(entry))));
-  if (!groups || !groups.every(([p]) => st.files.has(p))) return null;
-  // 文本卷先并发下载，取出其中的存储卷索引
-  const textVols = groups.filter(([, gz]) => gz);
-  const textBytes = await pool(textVols, 3, async ([p]) => { prog({ phase: 'text', path: p }); return readSiteFile(ctx, container, p, st.files.get(p)); });
+  const raw = parseLoaderGroups(new TextDecoder().decode(await readSiteFile(ctx, container, entry, st.files.get(entry))));
+  if (!raw) return null;
+  // 多页站点内嵌的首屏卷在 tpk-base.js 里
+  const baseText = raw.some((g) => g[2] === 1) && st.files.has(BASE_JS)
+    ? new TextDecoder().decode(await readSiteFile(ctx, container, BASE_JS, st.files.get(BASE_JS))) : null;
+  const resolved = resolveBaseFile(raw, baseText);
+  if (!resolved) return null;
+  const { groups, baseFile } = resolved;
+  const volumes = volumesOf(groups);
+  // 单文件模式（整站内嵌）不做增量：沿用会把整个档案一直塞在入口里
+  if (volumes.filter((v) => v.embedded).reduce((s, v) => s + v.bytes.length, 0) > EMBED_MAX) return null;
+  if (!volumes.every((v) => v.embedded || st.files.has(v.path))) return null;
+  // 先取首屏文本卷（索引在这里），再看其余卷是否已被索引覆盖
   const indexed = new Set();
-  for (const b of textBytes) {
-    const ix = extractAll(await gunzipBytes(b)).get(INDEX_PATH);
-    if (ix) for (const v of Object.keys(JSON.parse(new TextDecoder().decode(ix)).vols || {})) indexed.add(v);
+  const scan = async (v) => {
+    const ix = extractAll(await gunzipBytes(v.bytes)).get(INDEX_PATH);
+    if (ix) for (const k of Object.keys(JSON.parse(new TextDecoder().decode(ix)).vols || {})) indexed.add(k);
+  };
+  let downloaded = 0, skipped = 0;
+  const firstText = volumes.filter((v) => v.gz && !v.lazy);
+  await pool(firstText, 3, async (v) => {
+    if (!v.bytes) { prog({ phase: 'text', path: v.path }); v.bytes = await readSiteFile(ctx, container, v.path, st.files.get(v.path)); downloaded += v.bytes.length; }
+    await scan(v);
+  });
+  for (const v of volumes) {
+    if (v.bytes) continue;
+    if (indexed.has(v.path)) { skipped += st.files.get(v.path).size; continue; }
+    prog({ phase: v.gz ? 'text' : 'stored', path: v.path });
+    v.bytes = await readSiteFile(ctx, container, v.path, st.files.get(v.path));
+    downloaded += v.bytes.length;
   }
-  const byPath = new Map(textVols.map(([p], i) => [p, textBytes[i]]));
-  let downloaded = textBytes.reduce((s, b) => s + b.length, 0), skipped = 0;
-  const volumes = [];
-  for (const [p, gz] of groups) {
-    if (gz) volumes.push({ path: p, gz, bytes: byPath.get(p) });
-    else if (indexed.has(p)) { volumes.push({ path: p, gz }); skipped += st.files.get(p).size; }
-    else { prog({ phase: 'stored', path: p }); const b = await readSiteFile(ctx, container, p, st.files.get(p)); downloaded += b.length; volumes.push({ path: p, gz, bytes: b }); }
-  }
-  return { groups, volumes, downloaded, skipped };
+  return { groups, volumes, baseFile, downloaded, skipped };
 }
 
 /** 站点名所属的链（名字里的区号：无 = BNB，2 = X Layer，3 = Base） */

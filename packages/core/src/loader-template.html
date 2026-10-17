@@ -11,8 +11,9 @@
 <script>
 (function () {
   'use strict';
+  // 卷表：[[卷名, 标志, 内嵌?], …]。标志 1 = gzip 文本卷，2 = 延后卷（首屏渲染不等它）；
+  // 内嵌的卷不再向外壳要（小站首屏卷、--single 全部）：第 3 位是 base64，或 1 = 在 tpk-base.js 的 TPKB 里（多页站点）
   var G = __TPK_GROUPS__;
-  var E = __TPK_EMBED__;   // 内嵌模式：[[path, gzipFlag, base64], ...]；null 时走 fetch
   // 多页站点：每个 HTML 页面在链上有一个极小入口文件，设 TPK = [本页路径, 到站点根的相对前缀]
   // 再引用共享的 tpk-loader.js。有扩展名的路径不走 fallback（SPEC §6），所以每页都得真实存在。
   var R = window.TPK || null;
@@ -65,43 +66,58 @@
     return [t, o];
   }
 
-  // 取档案组（内嵌模式直接解码 base64，否则经外壳 fetch）→ path -> Blob（无类型，boot 段再定型）
-  var files = new Map();
-  var take = function (u8, gz, name) {
-    // 外层校验：gzip 组是 1f 8b 开头的 gzip 流，stored 组直接就是 TPK1 结构
-    if (gz ? !(u8[0] === 0x1f && u8[1] === 0x8b) : !(u8[0] === 0x54 && u8[1] === 0x50 && u8[2] === 0x4b && u8[3] === 0x31)) {
-      throw new Error('not a tpk: ' + name);
+  // 每卷一个取用函数（只取一次）：内嵌卷解码 base64，否则经外壳 fetch；外层校验 + 解压 + 解析 → [[路径, Blob 无类型], …]
+  var V = G.map(function (g) {
+    var job = null;
+    return function () {
+      return job || (job = (/*TPK_EMB{*/g[2] ? Promise.resolve(g[2] === 1 ? window.TPKB[g[0]] : g[2]).then(function (s) {
+        var bin = atob(s), u8 = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        return u8;
+      }) : /*}TPK_EMB*/fetch((R ? R[1] : '') + g[0]).then(function (r) {
+          if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
+          return r.arrayBuffer();
+        }).then(function (ab) { return new Uint8Array(ab); })).then(function (u8) {
+        // gzip 卷是 1f 8b 开头的 gzip 流，存储卷直接就是 TPK1 结构
+        var gz = g[1] & 1;
+        if (gz ? !(u8[0] === 0x1f && u8[1] === 0x8b) : !(u8[0] === 0x54 && u8[1] === 0x50 && u8[2] === 0x4b && u8[3] === 0x31)) throw new Error('not a tpk: ' + g[0]);
+        return gz ? gunzip(u8) : u8;
+      }).then(function (inner) {
+        var t = parseTpk(inner);
+        return t[0].map(function (e) { return [e[0], new Blob([inner.subarray(t[1] + e[1], t[1] + e[1] + e[2])])]; });
+      }));
+    };
+  });
+  // files：已到的文件；L：还在延后卷里的路径 → 卷序号（卷索引 .tpk-index.json 提前列出了延后卷的内容）
+  // 卷表里没有延后卷 / 内嵌卷时，打包器剥离对应的可选段
+  var files = new Map(), L = new Map(), IX = {};
+  // 首屏卷：下载 / 解压并行、按卷序合入（增量卷在后，覆盖同名文件；.tpk-del.txt 列出这一层删除的路径）。
+  // 延后的存储卷（图片 / 媒体）现在就开始取、不等；延后的文本卷（懒加载路由）用到或首屏渲染完再取
+  Promise.all(G.map(function (g, k) {
+    /*TPK_LAZY{*/
+    if (g[1] & 2 && !g[2]) { if (!(g[1] & 1)) V[k]().catch(function () {}); return null; }
+    /*}TPK_LAZY*/
+    return V[k]();
+  })).then(async function (all) {
+    for (var k = 0; k < G.length; k++) {
+      var es = all[k];
+      /*TPK_LAZY{*/
+      var ix = IX[G[k][0]];
+      if (!es && !ix) es = await V[k](); // 没有索引的延后卷（不应出现）：当首屏卷等它
+      if (!es) { ix.forEach(function (x) { files.delete(x[0]); L.set(x[0], k); }); continue; }
+      /*}TPK_LAZY*/
+      for (var i = 0; i < es.length; i++) {
+        var p = es[i][0], b = es[i][1];
+        if (p === '.tpk-del.txt') (await b.text()).split('\n').forEach(function (d) { files.delete(d); L.delete(d); });
+        else if (p === '.tpk-index.json') { /*TPK_LAZY{*/Object.assign(IX, JSON.parse(await b.text()).vols);/*}TPK_LAZY*/ }
+        else { files.set(p, b); L.delete(p); }
+      }
     }
-    return gz ? gunzip(u8) : Promise.resolve(u8);
-  };
-  // 按卷序依次合入（增量卷排在后面，覆盖同名文件）；.tpk-del.txt 列出这一卷删除的路径
-  var ingest = async function (inner) {
-    var parsed = parseTpk(inner);
-    for (var i = 0; i < parsed[0].length; i++) {
-      var e = parsed[0][i], b = new Blob([inner.subarray(parsed[1] + e[1], parsed[1] + e[1] + e[2])]);
-      if (e[0] === '.tpk-del.txt') (await b.text()).split('\n').forEach(function (p) { files.delete(p); });
-      else if (e[0] !== '.tpk-index.json') files.set(e[0], b); // 存储卷索引只给打包器用
-    }
-  };
-  // 下载 / 解压并行，合入按卷序
-  Promise.all(E ? E.map(function (g) {
-    var bin = atob(g[2]), u8 = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-    return take(u8, g[1], g[0]);
-  }) : G.map(function (g) {
-    return fetch((R ? R[1] : '') + g[0]).then(function (r) {
-      if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
-      return r.arrayBuffer();
-    }).then(function (ab) {
-      return take(new Uint8Array(ab), g[1], g[0]);
-    });
-  })).then(async function (inners) {
-    for (var k = 0; k < inners.length; k++) await ingest(inners[k]);
     // 交棒给档案内的渲染段（blob 脚本：与站点脚本同一 CSP 前提，不引入 eval）
     var b = files.get('.tpk-boot.js');
     if (!b) throw new Error('no boot in bundle');
     files.delete('.tpk-boot.js');
-    window.__tpk = { f: files, fail: fail, r: R };
+    window.__tpk = { f: files, fail: fail, r: R, l: L, v: V };
     var s = document.createElement('script');
     s.src = URL.createObjectURL(new Blob([b], { type: 'text/javascript' }));
     s.onerror = function () { fail('boot script blocked'); };
@@ -113,10 +129,11 @@
 </script>
 <script type="tpk/boot">
 // 渲染段：打包时从 loader 模板摘出、最小化，作为 .tpk-boot.js 放进 gzip 档案。
-// 输入 window.__tpk = { f: Map<path, Blob 无类型>, fail, r: 多页入口提示或 null }。
+// 输入 window.__tpk = { f: Map<path, Blob 无类型>, fail, r: 多页入口提示或 null,
+//   l: Map<还在延后卷里的路径, 卷序号>, v: 卷序号 → () => Promise<[[路径, Blob], …]>（取卷，只取一次） }。
 (function (T) {
   'use strict';
-  var files = T.f, fail = T.fail, R = T.r;
+  var files = T.f, fail = T.fail, R = T.r, L = T.l || new Map(), V = T.v;
   delete window.__tpk;
   var td = new TextDecoder();
 
@@ -160,6 +177,7 @@
   /*}TPK_WORKER*/
 
   // 定型（Blob.slice 带类型，零拷贝）+ 分片重组：>8MB 的文件被打散为 <name>.tpkpartN，零拷贝拼回原路径
+  // （分片只在首屏卷里，见 firstscreen.mjs）
   files.forEach(function (b, k) { files.set(k, b.slice(0, b.size, typeOf(k))); });
   var keys = Array.from(files.keys());
   for (var ki = 0; ki < keys.length; ki++) {
@@ -170,6 +188,41 @@
     files.set(base, new Blob(parts, { type: typeOf(base) }));
     for (var j = 0; j < k; j++) files.delete(base + '.tpkpart' + j);
   }
+
+  // —— 延后文件 ——
+  // L 里的路径还在延后卷里（图片 / 媒体、懒加载路由的 JS / CSS）。want(p) 取它所在的卷（同一卷只取一次），
+  // 卷到后 CSS / JS 先预处理（改写 url()、模块说明符），再放行等它的引用。首屏不等延后卷：
+  // 图片类引用先挂起、到了再补上（DOM 里改挂到 data-tpkp 前缀的标记属性上，运行时赋值按元素记下）；脚本、样式表等阻塞资源先等到再渲染。
+  // 没有延后卷的站点由打包器剥离 TPK_LAZY 各段，用这里的缺省（全部文件已到）
+  var prepping = new Map(); // 预处理中的路径 → 卷序号
+  var ready = function (p) { return files.has(p); }, known = ready;
+  var want = function (p) { return Promise.resolve(files.get(p)); };
+  var started = function () {}, prepLazy = null, flush = function () {};
+  /*TPK_LAZY{*/
+  var vols = new Map(); // 卷序号 → 处理中的 Promise
+  var setup = new Promise(function (r) { started = r; }); // 渲染段定下模块表后才预处理延后卷
+  ready = function (p) { return files.has(p) && !L.has(p) && !prepping.has(p); };
+  known = function (p) { return files.has(p) || L.has(p); };
+  function loadVol(k) {
+    if (!vols.has(k)) vols.set(k, V[k]().then(function (es) {
+      return setup.then(function () {
+        var got = [];
+        es.forEach(function (e) {
+          if (L.get(e[0]) !== k) return; // 已被后面的层覆盖 / 删除
+          files.set(e[0], e[1].slice(0, e[1].size, typeOf(e[0])));
+          if (/\.(css|m?js)$/i.test(e[0])) { prepping.set(e[0], k); got.push(e[0]); }
+          L.delete(e[0]);
+        });
+        return prepLazy(got).then(function () { got.forEach(function (p) { prepping.delete(p); }); flush(); });
+      });
+    }));
+    return vols.get(k);
+  }
+  want = function (p) {
+    var k = L.has(p) ? L.get(p) : prepping.get(p);
+    return k === undefined ? Promise.resolve(files.get(p)) : loadVol(k).then(function () { return files.get(p); });
+  };
+  /*}TPK_LAZY*/
 
   // 渲染入口页
   function render(files) {
@@ -186,7 +239,7 @@
       var dir = entry.indexOf('/') < 0 ? '' : entry.slice(0, entry.lastIndexOf('/') + 1);
 
       // 站内路径解析：相对引用按当前文档解析，再去掉站点根前缀得到档案路径（预览沙盒的根是
-      // site.tape.invalid/，SW 网关是真域名 /，本机直开是子目录）；其次按根绝对路径。命中档案才算。
+      // site.tape.invalid/，SW 网关是真域名 /，本机直开是子目录）；其次按根绝对路径。命中档案（含延后卷）才算。
       // 多页入口给出到根的相对前缀，子目录页面（docs/a.html）也能对齐到根。
       var baseDir = '';
       try { baseDir = new URL(R ? R[1] || '.' : '.', document.baseURI).href; } catch (e) {}
@@ -196,29 +249,30 @@
           var p = u.href.indexOf(baseDir) === 0 ? u.href.slice(baseDir.length)
                                               : decodeURIComponent(u.pathname).replace(/^\/+/, '');
           p = p.split(/[?#]/)[0];
-          return files.has(p) ? p : null;
+          return known(p) ? p : null;
         } catch (e) { return null; }
       }
-      // 应用运行时 fetch 改写：包内文件直接应答（不经过外壳读链），未命中走原 fetch
+      // 应用运行时 fetch 改写：包内文件直接应答（不经过外壳读链；延后文件等它所在的卷），未命中走原 fetch
       var ofetch = window.fetch.bind(window);
       window.fetch = function (input, init) {
         var raw = typeof input === 'string' || input instanceof URL ? String(input) : input && input.url;
         var p = raw && toPath(raw);
-        if (p) return Promise.resolve(new Response(files.get(p), init));
+        if (p) return want(p).then(function (b) { return new Response(b, init); });
         return ofetch(input, init);
       };
 
       // CSS 文件预处理：改写其中的 @import 与 url()（递归，防环）。
-      // <link> 指向的是 CSS 文件本身，不改内容的话里面的相对引用会落空。
+      // <link> 指向的是 CSS 文件本身，不改内容的话里面的相对引用会落空。样式表阻塞渲染：引用的延后文件先等到
       var cssBlobs = new Map(), cssBusy = new Set();
       function toPathIn(ref, cssDir) {
         try {
           var u = new URL(String(ref), 'https://t.invalid/' + cssDir);
           if (u.origin !== 'https://t.invalid') return null;
           var p = decodeURIComponent(u.pathname).replace(/^\/+/, '').split(/[?#]/)[0];
-          return files.has(p) ? p : null;
+          return known(p) ? p : null;
         } catch (e) { return null; }
       }
+      var CSS_URL = /url\(\s*(["']?)([^"')]+)\1\s*\)/g;
       function ensureCss(p) {
         if (cssBlobs.has(p)) return Promise.resolve(cssBlobs.get(p));
         if (!files.has(p) || !/\.css$/i.test(p)) return Promise.resolve(files.get(p));
@@ -227,18 +281,22 @@
         return files.get(p).arrayBuffer().then(function (ab) {
           var dir = p.indexOf('/') < 0 ? '' : p.slice(0, p.lastIndexOf('/') + 1);
           var text = td.decode(ab);
-          var imports = [];
+          var imports = [], wait = [];
           // 兼容压缩形态：@import"base.css"; / @import "base.css"; / @import url(...)
           text = text.replace(/@import\s*(?:url\(\s*)?["']([^"'\n;]+)["']\s*\)?/g, function (m, ref) {
             var tp = toPathIn(ref, dir);
             if (tp) { imports.push(tp); return '@import "tpk:' + tp + '"'; }
             return m;
           });
-          return Promise.all(imports.map(ensureCss)).then(function () {
+          /*TPK_LAZY{*/
+          text.replace(CSS_URL, function (m, q, ref) { var tp = toPathIn(ref, dir); if (tp && L.has(tp)) wait.push(want(tp)); return m; });
+          imports.forEach(function (tp) { if (L.has(tp)) wait.push(want(tp)); });
+          /*}TPK_LAZY*/
+          return Promise.all(wait).then(function () { return Promise.all(imports.map(ensureCss)); }).then(function () {
             text = text.replace(/@import\s*"tpk:([^"]+)"/g, function (m, tp) {
               return '@import "' + URL.createObjectURL(cssBlobs.get(tp) || files.get(tp)) + '"';
             });
-            text = text.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, function (m, q, ref) {
+            text = text.replace(CSS_URL, function (m, q, ref) {
               var tp = toPathIn(ref, dir);
               var b = tp && (cssBlobs.get(tp) || files.get(tp));
               return b ? 'url("' + URL.createObjectURL(b) + '")' : m;
@@ -250,73 +308,215 @@
         });
       }
       var jsBlobs = new Map(), urlMemo = new Map();
-      // 每个档案文件只建一个 blob 地址：import map、modulepreload、运行时赋值命中同一个模块实例
-      var url = function (p) {
+      // 每个档案文件只建一个 blob 地址：import map、modulepreload、运行时赋值命中同一个模块实例。
+      // 延后文件到达并预处理完之前没有地址（force：预处理时给同一卷里先建好的模块取地址）
+      var url = function (p, force) {
         if (urlMemo.has(p)) return urlMemo.get(p);
+        if (!force && !ready(p)) return null;
         var b = files.has(p) ? (cssBlobs.get(p) || jsBlobs.get(p) || files.get(p)) : null;
         var u = b ? URL.createObjectURL(b) : null;
         if (u) urlMemo.set(p, u);
         return u;
       };
-      // 先把所有 CSS 处理完（@import 递归），再做 DOM 改写
-      await Promise.all([...files.keys()].filter(function (p) { return /\.css$/i.test(p); }).map(ensureCss));
+      var NOT_URL = /^(data:|blob:|#|mailto:|javascript:|about:)/i;
+      function mapOne(v) { var p = toPath(v), u = p && url(p); return u || v; }
+      function mapVal(v, set) {
+        return !set ? mapOne(v) : String(v).split(',').map(function (c) {
+          var parts = c.trim().split(/\s+/, 2);
+          return mapOne(parts[0]) + (parts[1] ? ' ' + parts[1] : '');
+        }).join(', ');
+      }
+      /*TPK_LAZY{*/
+      // 值里还没到的档案文件（srcset 逐项看）
+      function pendIn(v, set) {
+        if (v == null || (!L.size && !prepping.size) || (v instanceof Object && !(v instanceof URL))) return [];
+        var out = [];
+        (set ? String(v).split(',').map(function (c) { return c.trim().split(/\s+/)[0]; }) : [String(v)]).forEach(function (s) {
+          var p = s && !NOT_URL.test(s) && toPath(s);
+          if (p && !ready(p)) out.push(p);
+        });
+        return out;
+      }
+      // DOM 标记：图片类属性的值指向还没到的文件时，先改名为带 data-tpkp 前缀的同名属性挂着；卷到后（flush）、
+      // 或带标记的元素插进文档时（HTML 字符串先建好、后插入，例如 Vue 的静态模板）补回真实属性
+      var MARKS = ['src', 'href', 'poster', 'srcset', 'imagesrcset', 'data'];
+      var MARK_SEL = MARKS.map(function (a) { return '[data-tpkp-' + a + ']'; }).join(',');
+      function fixMarks(root) {
+        var els = root.querySelectorAll ? Array.prototype.slice.call(root.querySelectorAll(MARK_SEL)) : [];
+        if (root.matches && root.matches(MARK_SEL)) els.push(root);
+        els.forEach(function (el) {
+          MARKS.forEach(function (a) {
+            var v = el.getAttribute('data-tpkp-' + a), set = /srcset/.test(a);
+            if (v == null) return;
+            var ps = pendIn(v, set);
+            if (ps.length) { ps.forEach(function (p) { want(p).catch(function () {}); }); return; } // 到了会再 flush
+            el.removeAttribute('data-tpkp-' + a);
+            el.setAttribute(a, mapVal(v, set));
+            // <video><source> 在插入时就选定了来源，后补的 <source src> 要重新加载才生效
+            if (el.localName === 'source' && el.parentNode && typeof el.parentNode.load === 'function') el.parentNode.load();
+          });
+        });
+      }
+      var mo = null;
+      function watchMarks() {
+        if (mo || !window.MutationObserver) return;
+        mo = new MutationObserver(function (recs) {
+          recs.forEach(function (r) { r.addedNodes.forEach(function (n) { if (n.nodeType === 1) fixMarks(n); }); });
+        });
+        mo.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      flush = function () { fixMarks(document); };
+      /*}TPK_LAZY*/
 
       function vurl(p) { try { return new URL(p, baseDir || document.baseURI).href; } catch (e) { return p; } }
       var dirOf = function (p) { return p.indexOf('/') < 0 ? '' : p.slice(0, p.lastIndexOf('/') + 1); };
-      // 下面两段由打包器按需保留：站点没有 ES 模块时剥离模块图，没有任何脚本时剥离运行时映射（剥离后用这里的缺省）
-      var jsPaths = [], importMap = {};
+      // 下面几段由打包器按需保留：站点没有 ES 模块时剥离模块图，没有任何脚本时剥离运行时映射（剥离后用这里的缺省）
+      var jsPaths = [], importMap = {}, inMap = new Set();
       var modSpec = function (t) { return t; }, metaFix = function (t) { return t; };
+      var prepJs = function () { return Promise.resolve(); }, waitStatics = function () { return Promise.resolve(); };
       /*TPK_MOD{*/
       // ES 模块图：blob 模块里相对 / 根路径的 import 无法解析（基准是 blob 地址，Vite 懒加载路由
       // import('./About-x.js') 直接报错）→ 改写成裸说明符 tpk:<档案路径>，由 import map 指向各自 blob
       // （名字不依赖模块地址，循环依赖也成立）。import.meta.url 换成文件在站点下的虚拟地址。
       // 引号含反引号：Vite 8 / rolldown 输出 import(`./About-x.js`)（不含 ${} 的模板字符串）
+      // import map 渲染时就定死、之后不能再改，所以只收首屏模块；延后卷里的模块（懒加载路由）：
+      //   import('./About.js') → __tpkI("About.js")（等它所在的卷，再按 blob 地址加载）；
+      //   延后模块之间的静态 import 直接写成依赖的 blob 地址（按依赖先后建，环状的在打包时就留在首屏）。
       var SPEC = /(\bimport\s*\(\s*|\bfrom\s*|\bimport\s*)(["'`])((?:\.\.?)?\/[^"'`\s$]*)\2/g;
-      modSpec = function (src, dir) {
+      /*TPK_LAZY{*/
+      var STATIC = /(?:\bfrom\s*|\bimport\s*)(["'`])((?:\.\.?)?\/[^"'`\s$]*)\1/g;
+      var statics = function (src, dir) {
+        var out = [], m;
+        STATIC.lastIndex = 0;
+        while ((m = STATIC.exec(src))) { var tp = toPathIn(m[2], dir); if (tp && /\.m?js$/i.test(tp)) out.push(tp); }
+        return out;
+      };
+      /*}TPK_LAZY*/
+      modSpec = function (src, dir, build) {
         return src.replace(SPEC, function (m, pre, q, spec) {
           var tp = toPathIn(spec, dir);
-          return tp && /\.m?js$/i.test(tp) ? pre + q + 'tpk:' + tp + q : m;
+          if (!tp || !/\.m?js$/i.test(tp)) return m;
+          if (inMap.has(tp)) return pre + q + 'tpk:' + tp + q;
+          /*TPK_LAZY{*/
+          if (/\($/.test(pre.replace(/\s+$/, ''))) return '__tpkI(' + q + tp + q;
+          if (build) build(tp);
+          var u = url(tp, true);
+          if (u) return pre + q + u + q;
+          /*}TPK_LAZY*/
+          return m;
         });
       };
+      /*TPK_LAZY{*/
+      window.__tpkI = function (p) { return want(p).then(function () { return import(url(p)); }); };
+      /*}TPK_LAZY*/
       // import.meta.url / import.meta.resolve 改为以文件虚拟地址为基准（Vite 预加载助手用 resolve 求依赖地址）
       metaFix = function (t, p) {
         var v = JSON.stringify(vurl(p));
         return t.replace(/\bimport\.meta\.url\b/g, v).replace(/\bimport\.meta\.resolve\b/g, '((s)=>new URL(s,' + v + ').href)');
       };
-      function ensureJs(p) {
-        return files.get(p).text().then(function (t) {
-          var out = modSpec(metaFix(t, p), dirOf(p));
-          if (out !== t) jsBlobs.set(p, new Blob([out], { type: typeOf(p) }));
-        });
-      }
-      jsPaths = [...files.keys()].filter(function (p) { return /\.m?js$/i.test(p); });
-      await Promise.all(jsPaths.map(ensureJs));
+      /*TPK_LAZY{*/
+      // 静态 import 了还在延后卷里的模块（打包时已避免；增量更新的层叠可能出现）：先等它们到
+      waitStatics = function (list) {
+        var miss = [];
+        list.forEach(function (x) { statics(x[1], x[0]).forEach(function (tp) { if (L.has(tp)) miss.push(want(tp)); }); });
+        return Promise.all(miss);
+      };
+      // 延后卷到达：先等它们静态依赖的其他延后卷，再按依赖先后建 blob
+      prepJs = function (list) {
+        var texts = new Map();
+        return Promise.all(list.map(function (p) { return files.get(p).text().then(function (t) { texts.set(p, metaFix(t, p)); }); }))
+          .then(function () { return waitStatics(list.map(function (p) { return [dirOf(p), texts.get(p)]; })); })
+          .then(function () {
+            var busy = new Set();
+            var build = function (p) {
+              if (jsBlobs.has(p) || !texts.has(p)) return;
+              if (busy.has(p)) throw new Error('circular lazy modules: ' + p);
+              busy.add(p);
+              jsBlobs.set(p, new Blob([modSpec(texts.get(p), dirOf(p), build)], { type: typeOf(p) }));
+            };
+            list.forEach(build);
+          });
+      };
+      /*}TPK_LAZY*/
+      jsPaths = [...files.keys()].filter(function (p) { return /\.m?js$/i.test(p) && ready(p); });
+      inMap = new Set(jsPaths);
+      /*}TPK_MOD*/
+      /*TPK_LAZY{*/
+      prepLazy = function (got) {
+        return prepJs(got.filter(function (p) { return /\.m?js$/i.test(p); }))
+          .then(function () { return Promise.all(got.filter(function (p) { return /\.css$/i.test(p); }).map(ensureCss)); });
+      };
+      /*}TPK_LAZY*/
+      started();
+
+      // 摘下脚本（DOMParser 产物不执行，需按原顺序重建）
+      var scripts = [];
+      doc.querySelectorAll('script').forEach(function (s) {
+        scripts.push({ type: s.getAttribute('type') || '', src: s.getAttribute('src'), text: s.textContent });
+        s.remove();
+      });
+      doc.querySelectorAll('base').forEach(function (b) { b.remove(); });
+
+      /*TPK_LAZY{*/
+      // 首屏阻塞资源（外链脚本、样式表、内联 <style> 的 url()）还在延后卷里的：先等到（打包时已尽量避免）
+      var block = [];
+      scripts.forEach(function (s) { if (s.src) block.push(s.src); });
+      doc.querySelectorAll('link[rel~="stylesheet"][href]').forEach(function (l) { block.push(l.getAttribute('href')); });
+      doc.querySelectorAll('style').forEach(function (el) { el.textContent.replace(CSS_URL, function (m, q, ref) { block.push(ref); return m; }); });
+      await Promise.all(block.map(function (v) { return pendIn(v).map(want); }).flat());
+      /*}TPK_LAZY*/
+      /*TPK_MOD{*/
+      var eagerJs = await Promise.all(jsPaths.map(function (p) { return files.get(p).text().then(function (t) { return [p, t]; }); }));
+      /*TPK_LAZY{*/
+      await waitStatics(eagerJs.map(function (x) { return [dirOf(x[0]), x[1]]; })
+        .concat(scripts.filter(function (s) { return /module/i.test(s.type) && !s.src; }).map(function (s) { return [dir, s.text]; })));
+      /*}TPK_LAZY*/
+      eagerJs.forEach(function (x) {
+        var t = x[1], out = modSpec(metaFix(t, x[0]), dirOf(x[0]));
+        if (out !== t) jsBlobs.set(x[0], new Blob([out], { type: typeOf(x[0]) }));
+      });
       jsPaths.forEach(function (p) { importMap['tpk:' + p] = url(p); });
       /*}TPK_MOD*/
+      // 首屏 CSS 全部处理完（@import 递归），再做 DOM 改写
+      await Promise.all([...files.keys()].filter(function (p) { return /\.css$/i.test(p) && ready(p); }).map(ensureCss));
 
       /*TPK_RT{*/
       // 运行时资源地址：框架运行时设置的 src/href（React 的 <img src>、Vite 动态插入的 CSS / modulepreload）
       // 在赋值那一刻换成档案 blob —— 先按原地址请求再改就晚了（Vite 会因 CSS 加载失败中止路由）。
+      // 指向延后文件的赋值先记下、文件到了再真正赋上（同一元素同一属性以最后一次赋值为准）；
+      // Vite 等加载事件，所以路由样式到了才算加载完成，时序不变。
       // <a>/<area>/<base> 的 href 是导航，不动。XMLHttpRequest 的 GET 同样映射（axios 等）。
       function mapUrl(v) {
         if (v == null || v instanceof Object && !(v instanceof URL)) return v;
         var s = String(v);
-        if (!s || /^(data:|blob:|#|mailto:|javascript:|about:)/i.test(s)) return v;
+        if (!s || NOT_URL.test(s)) return v;
         var p = toPath(s), u = p && url(p);
         return u || v;
       }
-      function mapSrcset(v) {
-        return v == null ? v : String(v).split(',').map(function (c) {
-          var parts = c.trim().split(/\s+/, 2);
-          return mapUrl(parts[0]) + (parts[1] ? ' ' + parts[1] : '');
-        }).join(', ');
-      }
+      function mapSrcset(v) { return v == null ? v : mapVal(v, true); }
+      // 记下这次赋值（作废同一属性上还在等的旧赋值）；值里有还没到的文件时等到再 apply，返回 true
+      var defer = function () { return false; };
+      /*TPK_LAZY{*/
+      var toks = new WeakMap();
+      defer = function (el, key, v, set, apply) {
+        var t = toks.get(el);
+        if (!t) toks.set(el, t = {});
+        var tok = t[key] = {}, ps = pendIn(v, set);
+        if (!ps.length) return false;
+        Promise.all(ps.map(want)).then(function () { if (t[key] === tok) apply(); }).catch(function () {});
+        return true;
+      };
+      /*}TPK_LAZY*/
       var NAV = { a: 1, area: 1, base: 1 };
       var sa = Element.prototype.setAttribute;
       Element.prototype.setAttribute = function (n, v) {
-        var k = String(n).toLowerCase();
-        if ((k === 'src' || k === 'href' || k === 'poster' || (k === 'data' && this.localName === 'object')) && !NAV[this.localName]) v = mapUrl(v);
-        else if (k === 'srcset' || k === 'imagesrcset') v = mapSrcset(v);
+        var k = String(n).toLowerCase(), el = this;
+        var one = (k === 'src' || k === 'href' || k === 'poster' || (k === 'data' && this.localName === 'object')) && !NAV[this.localName];
+        var set = k === 'srcset' || k === 'imagesrcset';
+        if (one || set) {
+          if (defer(el, k, v, set, function () { sa.call(el, n, set ? mapSrcset(v) : mapUrl(v)); })) return;
+          v = set ? mapSrcset(v) : mapUrl(v);
+        }
         return sa.call(this, n, v);
       };
       [['HTMLImageElement', 'src'], ['HTMLImageElement', 'srcset', 1], ['HTMLScriptElement', 'src'], ['HTMLLinkElement', 'href'],
@@ -326,20 +526,29 @@
         if (!d || !d.set) return;
         Object.defineProperty(C.prototype, x[1], {
           configurable: true, enumerable: d.enumerable, get: d.get,
-          set: function (v) { d.set.call(this, x[2] ? mapSrcset(v) : mapUrl(v)); },
+          set: function (v) {
+            var el = this;
+            if (defer(el, x[1], v, !!x[2], function () { d.set.call(el, x[2] ? mapSrcset(v) : mapUrl(v)); })) return;
+            d.set.call(this, x[2] ? mapSrcset(v) : mapUrl(v));
+          },
         });
       });
       // HTML 字符串插入（Vue 静态内容提升 / v-html、React dangerouslySetInnerHTML 等走 innerHTML）：
-      // 浏览器解析时直接设属性、不经过 setAttribute → 解析前就改写字符串里的资源地址
+      // 浏览器解析时直接设属性、不经过 setAttribute → 解析前就改写字符串里的资源地址（还没到的先挂成 DOM 标记）
       // Vue 3.5 等在支持 Trusted Types 的浏览器里传的是 TrustedHTML 对象（不是字符串），同样取出文本改写
       function mapHtml(h) {
         var t = typeof h === 'string' ? h : window.TrustedHTML && h instanceof window.TrustedHTML ? String(h) : null;
         if (!t || !/\s(?:src|href|poster|srcset)\s*=/i.test(t)) return h;
         return t.replace(/<([a-zA-Z][\w-]*)(\s[^<>]*?)(\/?)>/g, function (m, tag, attrs, sl) {
           if (NAV[tag.toLowerCase()]) return m;
-          return '<' + tag + attrs
-            .replace(/(\s(?:src|href|poster)\s*=\s*)(["'])([^"']*)\2/gi, function (mm, pre, q, v) { var u = mapUrl(v); return u === v ? mm : pre + q + u + q; })
-            .replace(/(\s(?:srcset|imagesrcset)\s*=\s*)(["'])([^"']*)\2/gi, function (mm, pre, q, v) { return pre + q + mapSrcset(v) + q; }) + sl + '>';
+          return '<' + tag + attrs.replace(/(\s)(src|href|poster|srcset|imagesrcset)(\s*=\s*)(["'])([^"']*)\4/gi, function (mm, sp, name, eq, q, v) {
+            var set = /srcset/i.test(name);
+            /*TPK_LAZY{*/
+            if (pendIn(v, set).length) { watchMarks(); return sp + 'data-tpkp-' + name.toLowerCase() + eq + q + v + q; }
+            /*}TPK_LAZY*/
+            var u = mapVal(v, set);
+            return u === v ? mm : sp + name + eq + q + u + q;
+          }) + sl + '>';
         });
       }
       [['Element', 'innerHTML'], ['Element', 'outerHTML'], ['ShadowRoot', 'innerHTML']].forEach(function (x) {
@@ -360,12 +569,35 @@
         Range.prototype.createContextualFragment = function (h) { return withHtml(h, ccf, this); };
       }
       if (window.XMLHttpRequest) {
+        // 还没到的文件：open 先照原样（之后 setRequestHeader 等调用仍合法），send 时等文件到了按 blob 地址重开再发
         var xo = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function (m, u) {
           var a = Array.prototype.slice.call(arguments);
-          if (a.length > 1 && /^(get|head)$/i.test(String(m))) a[1] = mapUrl(u instanceof URL ? u.href : u);
+          /*TPK_LAZY{*/
+          this.__tpkp = null;
+          /*}TPK_LAZY*/
+          if (a.length > 1 && /^(get|head)$/i.test(String(m))) {
+            var s = u instanceof URL ? u.href : u;
+            /*TPK_LAZY{*/
+            var ps = pendIn(s);
+            if (ps.length) this.__tpkp = [ps[0], a]; else
+            /*}TPK_LAZY*/
+            a[1] = mapUrl(s);
+          }
           return xo.apply(this, a);
         };
+        /*TPK_LAZY{*/
+        var xs = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.send = function () {
+          var x = this, w = x.__tpkp, args = arguments;
+          if (!w) return xs.apply(x, args);
+          x.__tpkp = null;
+          want(w[0]).then(function () {
+            w[1][1] = mapUrl(w[1][1] instanceof URL ? w[1][1].href : w[1][1]);
+            xo.apply(x, w[1]); xs.apply(x, args);
+          });
+        };
+        /*}TPK_LAZY*/
       }
       /*}TPK_RT*/
 
@@ -390,37 +622,27 @@
 
       // CSS url()/url('') 改写到 blob（仅用于内联 <style>；<link> 的文件走 ensureCss）
       function cssFix(text) {
-        return String(text).replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, function (m, q, ref) {
+        return String(text).replace(CSS_URL, function (m, q, ref) {
           var p = toPath(ref), u = p && url(p);
           return u ? 'url("' + u + '")' : m;
         });
       }
 
-      // 摘下脚本（DOMParser 产物不执行，需按原顺序重建）
-      var scripts = [];
-      doc.querySelectorAll('script').forEach(function (s) {
-        scripts.push({ type: s.getAttribute('type') || '', src: s.getAttribute('src'), text: s.textContent });
-        s.remove();
-      });
-      doc.querySelectorAll('base').forEach(function (b) { b.remove(); });
-
-      // 资源属性改写
-      function attr(el, name) {
+      // 资源属性改写；指向延后文件的先挂到 data-tpkp 前缀的标记属性上（不发请求），文件到了由 flush 补回
+      function attr(el, name, set) {
         var v = el.getAttribute(name);
-        if (v == null || /^(data:|blob:|#|mailto:|javascript:)/i.test(v)) return;
-        var p = toPath(v), u = p && url(p);
-        if (u) el.setAttribute(name, u);
+        if (v == null || NOT_URL.test(v)) return;
+        /*TPK_LAZY{*/
+        if (pendIn(v, set).length) { el.removeAttribute(name); el.setAttribute('data-tpkp-' + name, v); pendIn(v, set).forEach(function (p) { want(p).catch(function () {}); }); return; }
+        /*}TPK_LAZY*/
+        var u = mapVal(v, set);
+        if (u !== v) el.setAttribute(name, u);
       }
       doc.querySelectorAll('[src]').forEach(function (el) { attr(el, 'src'); });
       doc.querySelectorAll('link[href]').forEach(function (el) { attr(el, 'href'); });
       doc.querySelectorAll('[poster]').forEach(function (el) { attr(el, 'poster'); });
       doc.querySelectorAll('object[data]').forEach(function (el) { attr(el, 'data'); });
-      doc.querySelectorAll('[srcset]').forEach(function (el) {
-        el.setAttribute('srcset', el.getAttribute('srcset').split(',').map(function (s) {
-          var parts = s.trim().split(/\s+/, 2), p = toPath(parts[0]), u = p && url(p);
-          return (u || parts[0]) + (parts[1] ? ' ' + parts[1] : '');
-        }).join(', '));
-      });
+      doc.querySelectorAll('[srcset]').forEach(function (el) { attr(el, 'srcset', 1); });
       doc.querySelectorAll('style').forEach(function (el) { el.textContent = cssFix(el.textContent); });
 
       // 换头换身
@@ -436,6 +658,7 @@
         h = nx;
       }
       document.body.parentNode.replaceChild(document.adoptNode(doc.body), document.body);
+      flush(); // 渲染期间已到的延后卷
 
       // 脚本执行前等样式表就绪：浏览器里脚本会等前面的样式表加载完（阻塞脚本的样式表），
       // 站点代码可以在顶层直接读生效的样式；不等就是时序竞争（偶发读到默认样式）
@@ -489,6 +712,12 @@
             window.dispatchEvent(new Event('load'));
           } catch (e) {}
         }
+        /*TPK_LAZY{*/
+        // 首屏完成：其余延后卷（懒加载路由）在后台取，点到时多半已经就位
+        setTimeout(function () {
+          new Set(L.values()).forEach(function (k) { loadVol(k).catch(function (e) { console.error('[tapepack] lazy volume', e); }); });
+        }, 0);
+        /*}TPK_LAZY*/
       });
     });
   }

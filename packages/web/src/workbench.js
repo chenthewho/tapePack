@@ -45,11 +45,14 @@ export async function costRows(files) {
 }
 
 export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], error: '', big: null, stages: [], cur: 0, res: null, showArt: false, tcHint: false, showAll: false });
-/** 上链产物的说明（入口 / 共享引导脚本 / 文本档案 / 存储档案） */
+/** 上链产物的说明（入口 / 共享引导脚本 / 文本档案 / 存储档案 / 延后档案）；首屏档案内嵌进入口时在入口上注明 */
 export function artifactDesc(o, outputs, x) {
-  if (o.group !== 'loader') return x.grp[o.group] || o.group;
-  if (o.path === 'tpk-loader.js') return x.grp.shared;
-  return outputs.some((y) => y.path === 'tpk-loader.js') ? x.grp.page : x.grp.loader;
+  if (o.group !== 'loader') return (o.lazy ? x.grp[o.group === 'text' ? 'lazyText' : 'lazyStored'] : x.grp[o.group]) || o.group;
+  if (o.path === 'tpk-base.js') return x.grp.base;
+  const multi = outputs.some((y) => y.path === 'tpk-loader.js');
+  const holder = multi ? o.path === 'tpk-loader.js' : o.path === 'index.html'; // 卷表（及内嵌档案）所在的文件
+  const embedded = holder && !outputs.some((y) => y.path === 'tpk-base.js' || (y.group === 'text' && !y.lazy));
+  return (o.path === 'tpk-loader.js' ? x.grp.shared : multi ? x.grp.page : x.grp.loader) + (embedded ? x.grp.embedded : '');
 }
 export const zipNameOf = (name) => (name || 'site').replace(/[\\/:*?"<>|]/g, '_') + '-tapepack.zip';
 const zipName = (w) => zipNameOf(w.name);

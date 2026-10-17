@@ -35,40 +35,51 @@
     ],
     "output": {
       "files": 5,
-      "bytes": 9185,
-      "ratio": 0.755,
-      "savedPct": 24.5,
+      "bytes": 11325,
+      "ratio": 0.9309,
+      "savedPct": 6.9,
       "filesList": [
         {
           "path": "tpk-loader.js",
-          "bytes": 3356,
+          "bytes": 3465,
+          "group": "loader"
+        },
+        {
+          "path": "tpk-base.js",
+          "bytes": 6800,
           "group": "loader"
         },
         {
           "path": "about.html",
-          "bytes": 316,
+          "bytes": 351,
           "group": "loader"
         },
         {
           "path": "contact.html",
-          "bytes": 318,
+          "bytes": 353,
           "group": "loader"
         },
         {
           "path": "index.html",
-          "bytes": 321,
+          "bytes": 356,
           "group": "loader"
-        },
-        {
-          "path": "g0.tpk",
-          "bytes": 4874,
-          "group": "text"
         }
       ],
-      "loaderBytes": 4311
+      "loaderBytes": 11325
     },
-    "gasSavedPct": 36.1,
-    "ms": 62,
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        }
+      ],
+      "lazyBytes": 0
+    },
+    "gasSavedPct": 23.6,
+    "ms": 58,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -114,24 +125,35 @@
     ],
     "output": {
       "files": 2,
-      "bytes": 20840,
-      "ratio": 0.2171,
-      "savedPct": 78.3,
+      "bytes": 21008,
+      "ratio": 0.2189,
+      "savedPct": 78.1,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3617,
+          "bytes": 3555,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 17223,
+          "bytes": 17453,
           "group": "text"
         }
       ],
-      "loaderBytes": 3617
+      "loaderBytes": 3555
     },
-    "gasSavedPct": 78.3,
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0
+    },
+    "gasSavedPct": 78.1,
     "ms": 14,
     "checks": {
       "volumesUnderLimit": true,
@@ -173,31 +195,43 @@
       }
     ],
     "output": {
-      "files": 3,
-      "bytes": 938797,
-      "ratio": 0.4855,
-      "savedPct": 51.4,
+      "files": 2,
+      "bytes": 941625,
+      "ratio": 0.487,
+      "savedPct": 51.3,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3623,
+          "bytes": 10048,
           "group": "loader"
         },
         {
-          "path": "g0.tpk",
-          "bytes": 3597,
-          "group": "text"
-        },
-        {
-          "path": "g1.tpk",
+          "path": "g3.tpk",
           "bytes": 931577,
           "group": "stored"
         }
       ],
-      "loaderBytes": 3623
+      "loaderBytes": 10048
     },
-    "gasSavedPct": 51.5,
-    "ms": 2422,
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 931577
+    },
+    "gasSavedPct": 51.4,
+    "ms": 2276,
     "checks": {
       "volumesUnderLimit": true,
       "indexValid": true,
@@ -239,31 +273,43 @@
       }
     ],
     "output": {
-      "files": 3,
-      "bytes": 797512,
-      "ratio": 0.4125,
-      "savedPct": 58.8,
+      "files": 2,
+      "bytes": 800343,
+      "ratio": 0.4139,
+      "savedPct": 58.6,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3623,
+          "bytes": 10050,
           "group": "loader"
         },
         {
-          "path": "g0.tpk",
-          "bytes": 3596,
-          "group": "text"
-        },
-        {
-          "path": "g1.tpk",
+          "path": "g3.tpk",
           "bytes": 790293,
           "group": "stored"
         }
       ],
-      "loaderBytes": 3623
+      "loaderBytes": 10050
     },
-    "gasSavedPct": 58.8,
-    "ms": 2950,
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 790293
+    },
+    "gasSavedPct": 58.7,
+    "ms": 3117,
     "checks": {
       "volumesUnderLimit": true,
       "indexValid": true,
@@ -310,18 +356,18 @@
     ],
     "output": {
       "files": 4,
-      "bytes": 9458191,
+      "bytes": 9458390,
       "ratio": 1.0005,
-      "savedPct": 0,
+      "savedPct": -0.1,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3649,
+          "bytes": 3587,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 4929,
+          "bytes": 5190,
           "group": "text"
         },
         {
@@ -335,10 +381,33 @@
           "group": "stored"
         }
       ],
-      "loaderBytes": 3649
+      "loaderBytes": 3587
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1b.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0
     },
     "gasSavedPct": 0,
-    "ms": 31,
+    "ms": 29,
     "checks": {
       "volumesUnderLimit": true,
       "indexValid": true,
@@ -388,80 +457,91 @@
     ],
     "output": {
       "files": 13,
-      "bytes": 13009,
-      "ratio": 0.1298,
-      "savedPct": 87,
+      "bytes": 15710,
+      "ratio": 0.1568,
+      "savedPct": 84.3,
       "filesList": [
         {
           "path": "tpk-loader.js",
-          "bytes": 3356,
+          "bytes": 3465,
+          "group": "loader"
+        },
+        {
+          "path": "tpk-base.js",
+          "bytes": 8180,
           "group": "loader"
         },
         {
           "path": "0.html",
-          "bytes": 337,
+          "bytes": 372,
           "group": "loader"
         },
         {
           "path": "1.html",
-          "bytes": 331,
+          "bytes": 366,
           "group": "loader"
         },
         {
           "path": "2.html",
-          "bytes": 331,
+          "bytes": 366,
           "group": "loader"
         },
         {
           "path": "3.html",
-          "bytes": 334,
+          "bytes": 369,
           "group": "loader"
         },
         {
           "path": "4.html",
-          "bytes": 337,
+          "bytes": 372,
           "group": "loader"
         },
         {
           "path": "5.html",
-          "bytes": 340,
+          "bytes": 375,
           "group": "loader"
         },
         {
           "path": "6.html",
-          "bytes": 337,
+          "bytes": 372,
           "group": "loader"
         },
         {
           "path": "7.html",
-          "bytes": 337,
+          "bytes": 372,
           "group": "loader"
         },
         {
           "path": "8.html",
-          "bytes": 337,
+          "bytes": 372,
           "group": "loader"
         },
         {
           "path": "9.html",
-          "bytes": 334,
+          "bytes": 369,
           "group": "loader"
         },
         {
           "path": "index.html",
-          "bytes": 325,
+          "bytes": 360,
           "group": "loader"
-        },
-        {
-          "path": "g0.tpk",
-          "bytes": 5973,
-          "group": "text"
         }
       ],
-      "loaderBytes": 7036
+      "loaderBytes": 15710
     },
-    "gasSavedPct": 83.6,
-    "ms": 191,
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        }
+      ],
+      "lazyBytes": 0
+    },
+    "gasSavedPct": 81,
+    "ms": 22,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -512,31 +592,59 @@
       }
     ],
     "output": {
-      "files": 3,
-      "bytes": 138155,
-      "ratio": 0.4231,
-      "savedPct": 57.7,
+      "files": 4,
+      "bytes": 139886,
+      "ratio": 0.4284,
+      "savedPct": 57.2,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3643,
+          "bytes": 3811,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 87283,
+          "bytes": 88838,
           "group": "text"
         },
         {
           "path": "g1.tpk",
-          "bytes": 47229,
+          "bytes": 5221,
+          "group": "stored"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 42016,
           "group": "stored"
         }
       ],
-      "loaderBytes": 3643
+      "loaderBytes": 3811
     },
-    "gasSavedPct": 57.9,
-    "ms": 191,
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 42016
+    },
+    "gasSavedPct": 57.3,
+    "ms": 151,
     "checks": {
       "volumesUnderLimit": true,
       "indexValid": true,
@@ -588,31 +696,59 @@
       }
     ],
     "output": {
-      "files": 3,
-      "bytes": 90691,
-      "ratio": 0.5722,
-      "savedPct": 42.8,
+      "files": 4,
+      "bytes": 92426,
+      "ratio": 0.5831,
+      "savedPct": 41.7,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3641,
+          "bytes": 3809,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 39821,
+          "bytes": 41380,
           "group": "text"
         },
         {
           "path": "g1.tpk",
-          "bytes": 47229,
+          "bytes": 5221,
+          "group": "stored"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 42016,
           "group": "stored"
         }
       ],
-      "loaderBytes": 3641
+      "loaderBytes": 3809
     },
-    "gasSavedPct": 43.7,
-    "ms": 100,
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 42016
+    },
+    "gasSavedPct": 42.4,
+    "ms": 99,
     "checks": {
       "volumesUnderLimit": true,
       "indexValid": true,
@@ -623,6 +759,435 @@
       "loaderGroups": true
     },
     "roundtripEntries": 13,
+    "grewFiles": []
+  },
+  {
+    "site": "vite-react-lazy",
+    "input": {
+      "files": 10,
+      "bytes": 326547
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "css",
+        "saved": 0
+      },
+      {
+        "stage": "json",
+        "saved": 1368
+      },
+      {
+        "stage": "svg",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 5
+      },
+      {
+        "stage": "image",
+        "saved": 14109
+      }
+    ],
+    "output": {
+      "files": 5,
+      "bytes": 140138,
+      "ratio": 0.4292,
+      "savedPct": 57.1,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 3824,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 88590,
+          "group": "text"
+        },
+        {
+          "path": "g1.tpk",
+          "bytes": 5221,
+          "group": "stored"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 487,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 42016,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 3824
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 42503
+    },
+    "gasSavedPct": 57.1,
+    "ms": 120,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 12,
+    "grewFiles": []
+  },
+  {
+    "site": "vite-vue-lazy",
+    "input": {
+      "files": 11,
+      "bytes": 158500
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "css",
+        "saved": 0
+      },
+      {
+        "stage": "json",
+        "saved": 1368
+      },
+      {
+        "stage": "svg",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 5
+      },
+      {
+        "stage": "image",
+        "saved": 14109
+      }
+    ],
+    "output": {
+      "files": 5,
+      "bytes": 92679,
+      "ratio": 0.5847,
+      "savedPct": 41.5,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 3822,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 40805,
+          "group": "text"
+        },
+        {
+          "path": "g1.tpk",
+          "bytes": 5221,
+          "group": "stored"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 815,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 42016,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 3822
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 42831
+    },
+    "gasSavedPct": 42,
+    "ms": 95,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 13,
+    "grewFiles": []
+  },
+  {
+    "site": "lazy",
+    "input": {
+      "files": 17,
+      "bytes": 4544
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 1119
+      },
+      {
+        "stage": "css",
+        "saved": 36
+      },
+      {
+        "stage": "html",
+        "saved": 12
+      },
+      {
+        "stage": "image",
+        "saved": 0
+      }
+    ],
+    "output": {
+      "files": 4,
+      "bytes": 12064,
+      "ratio": 2.6549,
+      "savedPct": -165.5,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 4128,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 6855,
+          "group": "text"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 254,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 827,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 4128
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 1081
+    },
+    "gasSavedPct": -27.1,
+    "ms": 20,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 19,
+    "grewFiles": []
+  },
+  {
+    "site": "lazy-embed",
+    "input": {
+      "files": 17,
+      "bytes": 4544
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 1119
+      },
+      {
+        "stage": "css",
+        "saved": 36
+      },
+      {
+        "stage": "html",
+        "saved": 12
+      },
+      {
+        "stage": "image",
+        "saved": 0
+      }
+    ],
+    "output": {
+      "files": 3,
+      "bytes": 14352,
+      "ratio": 3.1585,
+      "savedPct": -215.8,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 13271,
+          "group": "loader"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 254,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 827,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 13271
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 1081
+    },
+    "gasSavedPct": -45.2,
+    "ms": 19,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 19,
     "grewFiles": []
   }
 ]

@@ -23,25 +23,36 @@ document.getElementById('title').textContent = '产物预览 · ' + SITE;
 const manifest = await (await fetch(base + 'tpack-manifest.json')).json();
 const ENTRY = new URLSearchParams(location.search).get('entry') || 'index.html';
 const entries = manifest.entries || ['index.html'];
-const paths = [...entries, ...(manifest.single ? [] : manifest.groups.map((g) => g.path))];
+const paths = [...entries, ...(manifest.single ? [] : manifest.groups.filter((g) => !g.embedded).map((g) => g.path))];
 const files = new Map();
 for (const p of paths) {
   const r = await fetch(base + p);
   if (!r.ok) { document.getElementById('status').textContent = '产物缺文件 ' + p; throw new Error(p); }
   files.set(p, new Uint8Array(await r.arrayBuffer()));
 }
-window.__preview = { site: SITE, rendered: false, csp: [], external: [], error: null, title: null };
+window.__preview = { site: SITE, rendered: false, csp: [], external: [], error: null, title: null, t0: 0, needs: [] };
+// 读链延迟模型（?rtt=毫秒&bw=KB/s，缺省不加延迟）：内核读一个文件 = 文件信息 + 内容两轮多节点核对（2 × rtt）
+// + 字节 / 带宽。与查看器一致：入口（及它引用的 tpk-loader.js）读完才渲染，其余文件经 hp-need 现读
+const Q = new URLSearchParams(location.search);
+const RTT = Number(Q.get('rtt') || 0), BW = Number(Q.get('bw') || 0) * 1024;
+const cost = (n) => (RTT || BW ? 2 * RTT + (BW ? (n / BW) * 1000 : 0) : 0);
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const f = document.getElementById('f');
-addEventListener('message', (ev) => {
+addEventListener('message', async (ev) => {
   if (ev.source !== f.contentWindow || !ev.data) return;
   const m = ev.data;
   if (m.type === 'hp-ready') {
-    // 与查看器 loadEntry 一致：入口 + 它直接引用的文件（多页入口引用 tpk-loader.js）一并先发
-    const initial = [ENTRY, ...(files.has('tpk-loader.js') && ENTRY !== 'tpk-loader.js' ? ['tpk-loader.js'] : [])]
-      .map((p) => ({ path: p, bytes: files.get(p).slice().buffer }));
+    // 与查看器 loadEntry 一致：入口 + 链上全部 .js（多页站点的 tpk-loader.js / tpk-base.js）一并先发
+    window.__preview.t0 = Date.now();
+    const scripts = paths.filter((p) => /\.m?js$/i.test(p) && p !== ENTRY);
+    const initial = [ENTRY, ...scripts].map((p) => ({ path: p, bytes: files.get(p).slice().buffer }));
+    // 入口一轮；全部脚本合并成一批再一轮（查看器先读入口、再 prefetch 全部脚本）
+    await delay(cost(files.get(ENTRY).length) + (scripts.length ? cost(scripts.reduce((s, p) => s + files.get(p).length, 0)) : 0));
     f.contentWindow.postMessage({ type: 'hp-render', files: initial, entry: ENTRY, known: paths }, '*', initial.map((x) => x.bytes));
   } else if (m.type === 'hp-need') {
+    window.__preview.needs.push(m.path);
+    if (files.has(m.path)) await delay(cost(files.get(m.path).length));
     const x = files.get(m.path);
     if (x) { const b = x.slice().buffer; f.contentWindow.postMessage({ type: 'hp-file', id: m.id, path: m.path, ok: true, bytes: b, contentType: 'application/octet-stream' }, '*', [b]); }
     else f.contentWindow.postMessage({ type: 'hp-file', id: m.id, path: m.path, ok: false });

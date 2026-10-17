@@ -1,6 +1,7 @@
 // tapepack CLI：pack / estimate / plan / inspect / diff
 // 用法：
 //   node cli.mjs pack <siteDir> <outDir> [--preset balanced|fast|max] [--single] [--base-dir <上次产物> | --base <站点名>]
+//                [--no-lazy]  不分延后卷（首屏等全部档案）  [--no-embed]  小首屏档案不内嵌进入口（多读一次链、省一点 gas）
 //   node cli.mjs estimate <dir> [--chain all|bnb,xlayer,base] [--native-usd bnb=600,base=3500]
 //   node cli.mjs plan <outDir> --container 0x...
 //   node cli.mjs inspect <链上名字|容器地址>
@@ -45,6 +46,8 @@ if (cmd === 'pack' && a && b) {
     minifyLoader: !process.argv.includes('--dev-loader'),
     prune: !process.argv.includes('--no-prune'),
     splitThreshold: arg('--split-threshold') ? Number(arg('--split-threshold')) : undefined,
+    lazy: !process.argv.includes('--no-lazy'),
+    embedMax: process.argv.includes('--no-embed') ? 0 : undefined,
   });
   console.log(JSON.stringify(report, null, 2));
 } else if (cmd === 'estimate' && a) {
