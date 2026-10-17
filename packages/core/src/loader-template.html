@@ -17,10 +17,20 @@
   // 再引用共享的 tpk-loader.js。有扩展名的路径不走 fallback（SPEC §6），所以每页都得真实存在。
   var R = window.TPK || null;
 
+  // 加载中：0.3 秒后淡入（快速加载时不闪），细线里一小段从左往右扫；减少动态效果时静止。
+  // 样式放在 loader 里（多页站点共用一份），页面入口只留文字；渲染完成或失败时与 #tpk-loading 一起移除
+  var css = document.createElement('style');
+  css.id = 'tpk-css';
+  css.textContent = '#tpk-loading{font:15px/1.7 -apple-system,sans-serif;color:#555;padding:32px 16px;animation:tpkf .4s .3s both}' +
+    '#tpk-loading i{display:block;width:120px;height:2px;margin-top:12px;background:linear-gradient(90deg,#e5e5e5 40%,#555 50%,#e5e5e5 60%) 0/300%;animation:tpks 1.4s infinite}' +
+    '@keyframes tpkf{from{opacity:0}}@keyframes tpks{from{background-position:100%}}@media (prefers-reduced-motion:reduce){#tpk-loading i{animation:none}}';
+  document.head.appendChild(css);
+
   // —— 极小错误页（双语，风格对齐 TapeKit 生态：无表情符号）——
   function fail(msg, en) {
     var d = document.getElementById('tpk-loading');
     if (d) d.remove();
+    css.remove();
     var box = document.createElement('div');
     box.id = 'tpk-error';
     box.style.cssText = 'font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#b3261e;padding:32px 16px;max-width:640px;margin:0 auto;word-break:break-all';
@@ -416,6 +426,8 @@
       // 换头换身
       var loading = document.getElementById('tpk-loading');
       if (loading) loading.remove();
+      var tcss = document.getElementById('tpk-css');
+      if (tcss) tcss.remove();
       var head = document.head;
       for (var h = doc.head ? doc.head.firstChild : null; h; ) {
         var nx = h.nextSibling;
@@ -489,6 +501,6 @@
 </script>
 </head>
 <body>
-<div id="tpk-loading" style="font:15px/1.7 -apple-system,sans-serif;color:#555;padding:32px 16px">加载中… / Loading…</div>
+<div id="tpk-loading">加载中… / Loading…<i></i></div>
 </body>
 </html>
