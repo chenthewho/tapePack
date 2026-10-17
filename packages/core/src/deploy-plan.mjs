@@ -32,7 +32,8 @@ const sha256Hex = (u8) => '0x' + createHash('sha256').update(u8).digest('hex');
  * 生成部署计划。
  * @param {{path:string, bytes:Uint8Array, contentType?:string}[]} outputs tapePack 产物
  * @param {string} container 容器地址（ERC-6551 账户）
- * @param {{fallback?: string, remove?: string[]}} [opts] fallback 路径与要清理的旧路径
+ * @param {{fallback?: string, remove?: string[], registry?: string}} [opts] fallback 路径、要清理的旧路径、
+ *   registry = 目标链 SiteRegistry 地址（交易的 to；不是容器——发到容器会回滚）
  * @returns {{calls: Array<{op:string,to:string,path:string,data:string,sha256?:string,expectIndex?:number,gasEstimate:string}>, totals:{bytes:number,chunks:number,calls:number}}}
  */
 export function buildDeployPlan(outputs, container, opts = {}) {
@@ -49,7 +50,7 @@ export function buildDeployPlan(outputs, container, opts = {}) {
     totalBytes += f.bytes.length; totalChunks += chunks;
 
     calls.push({
-      op: 'putFile', to: container, path: f.path,
+      op: 'putFile', to: opts.registry ?? null, path: f.path,
       data: SELECTORS.putFile + coder.encode(['address', 'string', 'string', 'bytes32', 'bytes'],
         [container, f.path, contentType, sha, hexOf(f.bytes.subarray(0, CHUNK_MAX))]).slice(2),
       sha256: sha,
@@ -58,7 +59,7 @@ export function buildDeployPlan(outputs, container, opts = {}) {
     for (let i = 1; i < chunks; i++) {
       const seg = f.bytes.subarray(i * CHUNK_MAX, Math.min((i + 1) * CHUNK_MAX, f.bytes.length));
       calls.push({
-        op: 'appendChunk', to: container, path: f.path, expectIndex: i,
+        op: 'appendChunk', to: opts.registry ?? null, path: f.path, expectIndex: i,
         data: SELECTORS.appendChunk + coder.encode(['address', 'string', 'uint256', 'bytes'], [container, f.path, BigInt(i), hexOf(seg)]).slice(2),
         gasEstimate: String(40_000n + 216n * BigInt(seg.length)),
       });
@@ -66,14 +67,14 @@ export function buildDeployPlan(outputs, container, opts = {}) {
   }
   if (opts.fallback) {
     calls.push({
-      op: 'setFallback', to: container, path: opts.fallback,
+      op: 'setFallback', to: opts.registry ?? null, path: opts.fallback,
       data: SELECTORS.setFallback + coder.encode(['address', 'string'], [container, opts.fallback]).slice(2),
       gasEstimate: '50000',
     });
   }
   for (const p of opts.remove || []) {
     calls.push({
-      op: 'removeFile', to: container, path: p,
+      op: 'removeFile', to: opts.registry ?? null, path: p,
       data: SELECTORS.removeFile + coder.encode(['address', 'string'], [container, p]).slice(2),
       gasEstimate: '60000',
     });

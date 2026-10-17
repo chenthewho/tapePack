@@ -12,7 +12,7 @@ export async function deployWithKey(outputs, { container, chainKey = 'xlayer', p
   const provider = new JsonRpcProvider(rpcUrl || chain.rpcs[0]);
   const wallet = new Wallet(privateKey.startsWith('0x') ? privateKey : '0x' + privateKey, provider);
 
-  const plan = buildDeployPlan(outputs, container, { fallback: '/index.html' });
+  const plan = buildDeployPlan(outputs, container, { fallback: 'index.html', registry: chain.registry });
   const selFileInfo = '0x6c609107';
   const iface = (await import('ethers')).Interface;
   // fileInfo 现查：已完成（sha 一致）的文件跳过
@@ -31,10 +31,10 @@ export async function deployWithKey(outputs, { container, chainKey = 'xlayer', p
   const results = [];
   for (const c of plan.calls) {
     if ((c.op === 'putFile' || c.op === 'appendChunk') && skip.has(c.path)) continue;
-    const gas = await provider.estimateGas({ from: wallet.address, to: container, data: c.data })
+    const gas = await provider.estimateGas({ from: wallet.address, to: chain.registry, data: c.data })
       .then((g) => (g * 130n) / 100n)
       .catch(() => 8_000_000n); // 估不出（权限类 revert 等）就用宽松上限，让链上判定
-    const tx = await wallet.sendTransaction({ to: container, data: c.data, gasLimit: gas });
+    const tx = await wallet.sendTransaction({ to: chain.registry, data: c.data, gasLimit: gas });
     onProgress({ op: c.op, path: c.path, hash: tx.hash });
     const rc = await provider.waitForTransaction(tx.hash);
     const ok = rc.status === 1;

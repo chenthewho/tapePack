@@ -95,8 +95,8 @@ async function buildCalls(container, files) {
         data: SEL.appendChunk + w(BigInt(container)) + w(offQ) + w(i) + w(offS) + encStr(name) + encBytes(seg) });
     }
   }
-  calls.push({ op: 'setFallback', path: '/index.html',
-    data: SEL.setFallback + w(BigInt(container)) + w(2 * 32) + encStr('/index.html') });
+  calls.push({ op: 'setFallback', path: 'index.html',
+    data: SEL.setFallback + w(BigInt(container)) + w(2 * 32) + encStr('index.html') });
   return calls;
 }
 
@@ -196,8 +196,9 @@ $('run').onclick = async () => {
       if (done.has(i)) continue;
       const c = CALLS[i];
       log('发送 ' + (i + 1) + '/' + CALLS.length + '：' + c.op + ' ' + c.path);
-      const gas = await rpc('eth_estimateGas', [{ from: account, to: $('container').value.trim(), data: c.data }]);
-      const hash = await rpc('eth_sendTransaction', [{ from: account, to: $('container').value.trim(), data: c.data, chainId: CHAIN.chainIdHex, gas: '0x' + Math.ceil(parseInt(gas, 16) * 1.3).toString(16) }]);
+      // 交易发往本链 SiteRegistry（不是容器地址），容器作为第一个参数编码在 calldata 里
+      const gas = await rpc('eth_estimateGas', [{ from: account, to: CHAIN.registry, data: c.data }]);
+      const hash = await rpc('eth_sendTransaction', [{ from: account, to: CHAIN.registry, data: c.data, chainId: CHAIN.chainIdHex, gas: '0x' + Math.ceil(parseInt(gas, 16) * 1.3).toString(16) }]);
       log('  tx ' + hash, 'dim');
       if (!(await waitTx(hash))) { log('  失败（回滚）。已完成的笔已保存，可重试。', 'bad'); break; }
       done.add(i);

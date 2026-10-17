@@ -76,13 +76,13 @@ server.registerTool('tapepack_inspect', {
 
 server.registerTool('tapepack_diff', {
   title: '增量更新计划',
-  description: '对比本地 tapePack 产物与链上站点现状，产出最小上链更新集（putFile/appendChunk/removeFile 调用序列）。plan.calls 里的 data 为可直接发送的 calldata（to = 容器地址）。部署建议：若未做过 fallback，附 setFallback /index.html。',
+  description: '对比本地 tapePack 产物与链上站点现状，产出最小上链更新集（putFile/appendChunk/removeFile 调用序列）。plan.calls 里的 data 为可直接发送的 calldata（to = 该链 SiteRegistry 地址，不是容器；容器在 calldata 第一个参数）。部署建议：若未做过 fallback，附 setFallback index.html。',
   inputSchema: { outDir: z.string(), site: z.string() },
 }, async ({ outDir, site }) => {
   try {
     const abs = safeDir(outDir, 'outDir');
     const outputs = fs.readdirSync(abs).filter((n) => !n.startsWith('tpack-')).map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(abs, n))) }));
-    const d = await diffSite(outputs, String(site), { fallback: '/index.html' });
+    const d = await diffSite(outputs, String(site), { fallback: 'index.html' });
     return ok({
       site: d.site,
       summary: { same: d.same.length, changed: d.changed.length, added: d.added.length, removed: d.removed.length, updateBytes: d.updateBytes, fullBytes: d.fullBytes, updateGas: d.planGas.gasTotal },

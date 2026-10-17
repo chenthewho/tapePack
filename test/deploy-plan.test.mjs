@@ -69,3 +69,10 @@ test('tpk 产物 → 部署计划 端到端', () => {
   assert.equal(plan.calls.length, 1);
   assert.equal(plan.calls[0].op, 'putFile');
 });
+
+test('交易目标是 SiteRegistry（不是容器）：to 取自 opts.registry', () => {
+  const REG = '0xd6efb7adcc9c83dc4924ad56f6a8e4e969b9adb6';
+  const plan = buildDeployPlan([{ path: 'index.html', bytes: new Uint8Array(10) }], CONTAINER, { fallback: 'index.html', registry: REG });
+  assert.ok(plan.calls.length >= 2 && plan.calls.every((c) => c.to === REG));
+  assert.ok(plan.calls.every((c) => c.to.toLowerCase() !== CONTAINER.toLowerCase()));
+});

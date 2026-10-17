@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createKernel } from '../vendor/tapekit/kernel.js';
 import { NETWORKS, BSC_MAINNET } from '../vendor/tapekit/config.js';
 import { buildDeployPlan } from './deploy-plan.mjs';
+import { chainById } from './chains.mjs';
 import { estimateGasForFiles } from './estimate.mjs';
 
 const sha256Hex = (u8) => '0x' + createHash('sha256').update(u8).digest('hex');
@@ -64,6 +65,7 @@ export async function diffSite(localOutputs, siteInput, opts = {}) {
   const plan = buildDeployPlan(needsUpload, remote.container, {
     remove: removed.map((r) => r.path),
     fallback: opts.fallback,
+    registry: chainById(remote.chainId)?.registry,
   });
   return {
     site: { input: siteInput, name: remote.name, container: remote.container, chainId: remote.chainId },

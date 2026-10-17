@@ -12,7 +12,7 @@ import path from 'node:path';
 import { pack, readSite } from './pack.mjs';
 import { estimateReport, compareChains } from './estimate.mjs';
 import { buildDeployPlan, planToJson } from './deploy-plan.mjs';
-import { CHAINS } from './chains.mjs';
+import { CHAINS, chainByKey } from './chains.mjs';
 import { inspectSite, diffSite } from './chain-read.mjs';
 import { generateDeployPage } from './deploy-page.mjs';
 import { deployWithKey } from './deploy-exec.mjs';
@@ -58,7 +58,7 @@ if (cmd === 'pack' && a && b) {
   const container = arg('--container');
   if (!container) throw new Error('--container required');
   const outputs = dirFiles(a);
-  const plan = buildDeployPlan(outputs, container, { fallback: '/index.html' });
+  const plan = buildDeployPlan(outputs, container, { fallback: 'index.html', registry: chainByKey(arg('--chain') || 'xlayer').registry });
   console.log(JSON.stringify(planToJson(plan, { outDir: a, container })));
 } else if (cmd === 'inspect' && a) {
   console.log(JSON.stringify(await inspectSite(a, { fresh: process.argv.includes('--fresh') }), null, 2));
