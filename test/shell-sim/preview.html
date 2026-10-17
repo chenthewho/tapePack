@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>tapePack 产物预览</title>
+<style>
+  body { font: 14px/1.6 -apple-system, "PingFang SC", sans-serif; margin: 16px; color: #111; }
+  iframe { width: 880px; height: 520px; border: 1px solid #ccc; display: block; background: #fff; }
+  #status { margin: 8px 0; }
+  .ok { color: #0a7a2f; } .bad { color: #b3261e; }
+</style>
+</head>
+<body>
+<h3 id="title" style="margin:0 0 8px"></h3>
+<div id="status">加载中…</div>
+<iframe id="f" sandbox="allow-scripts" src="/viewer/frame.html"></iframe>
+<script type="module">
+// 通用产物预览：与 sim.html 同机制（复用未修改的参考 frame.html + hp-need 协议），
+// 但不做站点特定断言——只渲染并上报状态/标题/CSP 违规，供基准测试截图。
+const SITE = new URLSearchParams(location.search).get('site') || 'landing';
+const base = '/p/' + SITE + '/';
+document.getElementById('title').textContent = '产物预览 · ' + SITE;
+const manifest = await (await fetch(base + 'tpack-manifest.json')).json();
+const paths = manifest.single ? ['index.html'] : ['index.html', ...manifest.groups.map((g) => g.path)];
+const files = new Map();
+for (const p of paths) {
+  const r = await fetch(base + p);
+  if (!r.ok) { document.getElementById('status').textContent = '产物缺文件 ' + p; throw new Error(p); }
+  files.set(p, new Uint8Array(await r.arrayBuffer()));
+}
+window.__preview = { site: SITE, rendered: false, csp: [], external: [], error: null, title: null };
+
+const f = document.getElementById('f');
+addEventListener('message', (ev) => {
+  if (ev.source !== f.contentWindow || !ev.data) return;
+  const m = ev.data;
+  if (m.type === 'hp-ready') {
+    const initial = [{ path: 'index.html', bytes: files.get('index.html').slice().buffer }];
+    f.contentWindow.postMessage({ type: 'hp-render', files: initial, entry: 'index.html', known: paths }, '*', initial.map((x) => x.bytes));
+  } else if (m.type === 'hp-need') {
+    const x = files.get(m.path);
+    if (x) { const b = x.slice().buffer; f.contentWindow.postMessage({ type: 'hp-file', id: m.id, path: m.path, ok: true, bytes: b, contentType: 'application/octet-stream' }, '*', [b]); }
+    else f.contentWindow.postMessage({ type: 'hp-file', id: m.id, path: m.path, ok: false });
+  } else if (m.type === 'hp-title') {
+    window.__preview.rendered = true;
+    window.__preview.title = m.title;
+    document.getElementById('status').textContent = '已渲染：' + m.title;
+    document.getElementById('status').className = 'ok';
+  } else if (m.type === 'hp-error') {
+    window.__preview.error = String(m.message);
+    document.getElementById('status').textContent = '渲染错误：' + m.message;
+    document.getElementById('status').className = 'bad';
+  } else if (m.type === 'hp-csp') {
+    window.__preview.csp.push(m.url);
+  } else if (m.type === 'hp-external') {
+    window.__preview.external.push(m.url);
+  }
+});
+</script>
+</body>
+</html>

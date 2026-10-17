@@ -265,7 +265,16 @@
           document.head.appendChild(el); // 经典内联：追加即同步执行；模块内联：异步执行
         });
       });
-      return chain;
+      // 晚注入场景（预览沙盒/直开）：文档早已 complete，DOMContentLoaded/load 已错过，
+      // 补发合成事件让 defer 语义的站点代码正常执行；正常加载流程（readyState=loading）不动
+      return chain.then(function () {
+        if (document.readyState !== 'loading') {
+          try {
+            document.dispatchEvent(new Event('DOMContentLoaded'));
+            window.dispatchEvent(new Event('load'));
+          } catch (e) {}
+        }
+      });
     });
   }
 

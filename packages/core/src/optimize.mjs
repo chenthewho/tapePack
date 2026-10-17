@@ -20,32 +20,33 @@ export const PRESETS = Object.freeze({
 let sharpMod = null;
 async function getSharp() {
   if (sharpMod !== null) return sharpMod;
-  try { sharpMod = await import('sharp'); } catch { sharpMod = false; }
+  try {
+    const m = await import('sharp');
+    sharpMod = typeof m === 'function' ? m : m.default; // CJS 互操作：命名空间不可直接调用
+    if (typeof sharpMod !== 'function') sharpMod = false;
+  } catch { sharpMod = false; }
   return sharpMod;
 }
 
-async function optimizeImage(bytes, ext, imageMode, toWebpQuality) {
-  if (imageMode === 'off') return null;
-  const sharp = await getSharp();
-  if (!sharp) return null;
-  const never = (x) => (x && x.length < bytes.length ? x : null);
-  try {
-    if (ext === 'png') {
-      // 无损：sharp png 压缩等级拉满（compressionLevel 9 + effort），可选调色板仅在变小时采用
-      const out = await sharp(bytes, { failOn: 'none' }).png({ compressionLevel: 9, effort: 10 }).toBuffer();
-      return never(new Uint8Array(out));
-    }
+/**
+ * 图片多候选取最小：原生重编码（png 无损档 / jpeg mozjpeg）与 WebP 各试一遍，谁小用谁。
+ * 返回 { bytes, ext } 或 null（没有一个比原文件小）。高熵图片（噪点/照片）只有 WebP 能压时，
+ * 旧行为（仅本地编码失败才试 WebP）会漏掉收益。
+ */
+async function bestImage(sharp, bytes, ext, imageMode, webpQuality) {
+  const cands = [];
+  const push = async (buf, e) => { if (buf && buf.length < bytes.length) cands.push({ bytes: new Uint8Array(buf), ext: e }); };
+  try { await push(await sharp(bytes, { failOn: 'none' }).png({ compressionLevel: 9, effort: 10 }).toBuffer(), 'png'); } catch {}
+  if (imageMode === 'lossy') {
     if (ext === 'jpg' || ext === 'jpeg') {
-      if (imageMode !== 'lossy') return null; // jpeg 无损只剩原样；去元数据需重编码（有损），默认不动
-      const out = await sharp(bytes, { failOn: 'none' }).jpeg({ quality: 78, mozjpeg: true }).toBuffer();
-      return never(new Uint8Array(out));
+      try { await push(await sharp(bytes, { failOn: 'none' }).jpeg({ quality: 78, mozjpeg: true }).toBuffer(), 'jpg'); } catch {}
     }
-    if ((ext === 'png' || ext === 'jpg' || ext === 'jpeg') && imageMode === 'lossy' && toWebpQuality) {
-      const out = await sharp(bytes, { failOn: 'none' }).webp({ quality: toWebpQuality }).toBuffer();
-      return never(new Uint8Array(out)); // 交给调用方决定是否接受格式转换（见 pack 的 lossyImageAsWebp）
+    if (webpQuality) {
+      try { await push(await sharp(bytes, { failOn: 'none' }).webp({ quality: webpQuality }).toBuffer(), 'webp'); } catch {}
     }
-  } catch { return null; }
-  return null;
+  }
+  if (!cands.length) return null;
+  return cands.reduce((a, b) => (b.bytes.length < a.bytes.length ? b : a));
 }
 
 const dec = new TextDecoder();
@@ -129,34 +130,35 @@ export async function optimizeSite(files, { rootDir, preset = 'balanced', lossyI
 
   // —— 3) 图片（默认无损 png；有损需显式）——
   if (P.image !== 'off') {
+    const sharp = await getSharp();
     let n = 0, bin = 0, bout = 0;
     for (const [p, b] of files) {
       const ext = p.slice(p.lastIndexOf('.') + 1).toLowerCase();
       if (!/^(png|jpe?g)$/.test(ext)) continue;
       n++; bin += b.length;
-      let out = await optimizeImage(b, ext, P.image, P.toWebpQuality);
-      if (!out && P.image === 'lossy' && P.toWebpQuality && lossyImageAsWebp) {
-        const sharp = await getSharp();
-        if (sharp) {
-          try {
-            const w = await sharp(b, { failOn: 'none' }).webp({ quality: P.toWebpQuality }).toBuffer();
-            if (w.length < b.length) {
-              out = new Uint8Array(w);
-              files.delete(p);
-              files.set(p.replace(/\.(png|jpe?g)$/i, '.webp'), out);
-              // HTML/CSS 引用同步改名
-              for (const [q, qb] of files) {
-                if (!/\.(html?|css)$/i.test(q)) continue;
-                const t = dec.decode(qb);
-                const re2 = new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
-                const nt = t.replace(re2, (s) => s.replace(/\.(png|jpe?g)$/i, '.webp'));
-                if (nt !== t) files.set(q, enc.encode(nt));
-              }
-            }
-          } catch {}
+      if (!sharp) { bout += b.length; continue; }
+      // 多候选取最小；WebP 胜出且用户允许格式转换时改名并同步 HTML/CSS 引用
+      const best = await bestImage(sharp, b, ext, P.image, lossyImageAsWebp ? P.toWebpQuality : null);
+      if (!best) { bout += b.length; continue; }
+      bout += best.bytes.length;
+      const wantExt = best.ext === 'jpg' ? 'jpeg' : best.ext;
+      const sameKind = best.ext === ext || (best.ext === 'jpg' && ext === 'jpeg');
+      if (sameKind) {
+        files.set(p, best.bytes);
+      } else if (wantExt === 'webp' && lossyImageAsWebp) {
+        const np = p.replace(/\.(png|jpe?g)$/i, '.webp');
+        files.delete(p);
+        files.set(np, best.bytes);
+        for (const [q, qb] of files) {
+          if (!/\.(html?|css)$/i.test(q)) continue;
+          const t = dec.decode(qb);
+          const re2 = new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+          const nt = t.replace(re2, np);
+          if (nt !== t) files.set(q, enc.encode(nt));
         }
-      } else if (out) files.set(p, out);
-      bout += out ? out.length : b.length;
+      } else {
+        files.set(p, best.bytes);
+      }
     }
     if (n) track('image', { n, b: bin }, { n, b: bout });
   }

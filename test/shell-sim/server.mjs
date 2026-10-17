@@ -12,9 +12,11 @@ const PORT = Number(process.env.PORT || 8124);
 
 const ROUTES = [
   ['/sim.html', path.join(root, 'test/shell-sim/sim.html'), 'text/html; charset=utf-8'],
+  ['/preview.html', path.join(root, 'test/shell-sim/preview.html'), 'text/html; charset=utf-8'],
   ['/viewer/frame.html', path.join(root, 'reference/TapeKit/viewer/frame.html'), 'text/html; charset=utf-8'],
 ];
 const SITES = { '/site/': 'test/out-fixture', '/site2/': 'test/out-single' };
+const BENCH_BASE = path.join(root, 'test/out-bench');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.tpk': 'application/octet-stream',
   '.bin': 'application/octet-stream' };
@@ -26,6 +28,12 @@ const server = http.createServer((req, res) => {
   if (route) file = route[1];
   else for (const [prefix, dir] of Object.entries(SITES)) {
     if (u.pathname.startsWith(prefix)) { file = path.join(root, dir, u.pathname.slice(prefix.length)); break; }
+  }
+  // 基准产物：/p/<site>/<file> → test/out-bench/<site>/<file>
+  if (!file && u.pathname.startsWith('/p/')) {
+    const rest = u.pathname.slice(3);
+    const name = rest.slice(0, rest.indexOf('/'));
+    if (name && !name.includes('..')) file = path.join(BENCH_BASE, rest);
   }
   if (u.pathname === '/favicon.ico') { res.writeHead(204).end(); return; } // 消掉控制台 404 噪音
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) {

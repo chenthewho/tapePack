@@ -3,3 +3,5 @@ reference/
 test/out-*/
 *.log
 .DS_Store
+test/sites/
+test/out-bench/

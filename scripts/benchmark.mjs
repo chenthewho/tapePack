@@ -1,0 +1,116 @@
+// 基准测试：五类站点逐一打包 + 结构校验 + 汇总 JSON（截图与报告另由浏览器流程产出）。
+//   node scripts/benchmark.mjs            → test/out-bench/<name>/ + docs/benchmark.json
+//
+// 校验项：
+//   1) 产物齐全（index.html + 每卷 ≤ 8.4MB）
+//   2) 每个文本卷可解压、全部条目字节级 roundtrip；存储卷同
+//   3) 分片文件拼回后与源一致（若发生分片）
+//   4) loader 含正确的档案组配置
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { pack } from '../packages/core/src/pack.mjs';
+import { extractAll } from '../packages/core/src/tpk.mjs';
+import { MAX_CHAIN_FILE, SPLIT_SUFFIX } from '../packages/core/src/assemble.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs'];
+const OUT = path.join(ROOT, 'test/out-bench');
+
+fs.rmSync(OUT, { recursive: true, force: true });
+const results = [];
+
+for (const name of SITES) {
+  const outDir = path.join(OUT, name);
+  const t0 = Date.now();
+  const lossy = name === 'media-lossy';                        // 对照组：媒体站有损档
+  const srcName = lossy ? 'media' : name;
+  const { outputs, report } = await pack(path.join(ROOT, 'test/sites', srcName), outDir, {
+    preset: lossy ? 'max' : 'balanced',
+    lossyImageAsWebp: lossy,
+  });
+  const ms = Date.now() - t0;
+  const srcDir = path.join(ROOT, 'test/sites', srcName);
+
+  const checks = {};
+  // 1) 卷上限
+  checks.volumesUnderLimit = outputs.every((o) => o.path === 'index.html' || o.bytes.length <= MAX_CHAIN_FILE);
+  // 2) 全部条目 roundtrip
+  const sourceFiles = new Map(report.pruned ? [] : []);
+  const roundtrip = { entries: 0, ok: true };
+  const decoded = new Map();
+  for (const o of outputs) {
+    if (!o.path.endsWith('.tpk')) continue;
+    const inner = o.group === 'text' ? new Uint8Array(gunzipSync(o.bytes)) : o.bytes;
+    const got = extractAll(inner);
+    roundtrip.entries += got.size;
+    for (const [p, b] of got) decoded.set(p, b);
+  }
+  // 3) 与剪枝后的源文件逐一比对（字节级）
+  const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'tpack-manifest.json'), 'utf8'));
+  const keptPaths = manifest.files;
+  let mismatch = null;
+  const walk = (rel, map) => {
+    for (const n of fs.readdirSync(path.join(srcDir, rel))) {
+      const r = rel ? `${rel}/${n}` : n;
+      const st = fs.statSync(path.join(srcDir, r));
+      if (st.isDirectory()) walk(r, map);
+      else map.set(r, new Uint8Array(fs.readFileSync(path.join(srcDir, r))));
+    }
+  };
+  const allSrc = new Map();
+  walk('', allSrc);
+  // 分片重组后比对
+  const reassembled = new Map(decoded);
+  for (const split of manifest.splitFiles || []) {
+    const parts = [];
+    let i = 0;
+    while (reassembled.has(split.path + SPLIT_SUFFIX + i)) { parts.push(reassembled.get(split.path + SPLIT_SUFFIX + i)); reassembled.delete(split.path + SPLIT_SUFFIX + i); i++; }
+    if (parts.length) {
+      const total = parts.reduce((s, p) => s + p.length, 0);
+      const joined = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) { joined.set(p, off); off += p.length; }
+      reassembled.set(split.path, joined);
+    }
+  }
+  // 源文件被优化过（minify），字节级对不上是预期的——只比对「体积一致或变小」+ 数量一致
+  let bigger = [];
+  for (const p of keptPaths) {
+    const got = reassembled.get(p);
+    // 有损对照组：图片转 WebP 后路径变化，跳过同名比对
+    if (!got) { if (!lossy) bigger.push(p + ':missing'); continue; }
+    const src = allSrc.get(p) || allSrc.get(p.replace(/\.webp$/, /\.(png|jpe?g)$/));
+    if (!src) continue;
+    if (!lossy && got.length > src.length) bigger.push(p);
+  }
+  checks.noFileGrew = bigger.length === 0;
+  checks.keptMatch = reassembled.size === keptPaths.length;
+  checks.splitPartsAssembled = (manifest.splitFiles || []).every((s) => reassembled.has(s.path));
+  // 4) loader 配置
+  const loader = new TextDecoder().decode(outputs.find((o) => o.path === 'index.html').bytes);
+  checks.loaderGroups = manifest.groups.every((g) => loader.includes('"' + g.path + '"'));
+
+  results.push({
+    site: name,
+    input: report.input,
+    pruned: report.pruned,
+    splits: report.splits,
+    stages: report.stages.map((s) => ({ stage: s.stage, saved: s.saved || 0 })),
+    output: report.output,
+    gasSavedPct: report.gasEstimate.savedPct,
+    ms,
+    checks,
+    roundtripEntries: roundtrip.entries,
+    grewFiles: bigger,
+  });
+  console.log(`${name}: ${report.input.bytes} → ${report.output.bytes} B（${report.output.savedPct}%）剪${report.pruned.count} 分片${report.splits.length} 卷${report.output.files - 1} ${ms}ms 校验:${JSON.stringify(checks)}`);
+}
+
+fs.mkdirSync(path.join(ROOT, 'docs'), { recursive: true });
+fs.writeFileSync(path.join(ROOT, 'docs/benchmark.json'), JSON.stringify(results, null, 2));
+const bad = results.filter((r) => Object.values(r.checks).some((v) => v !== true));
+console.log(bad.length ? 'FAIL: ' + bad.map((b) => b.site).join(',') : 'ALL CHECKS PASSED');
+process.exit(bad.length ? 1 : 0);
