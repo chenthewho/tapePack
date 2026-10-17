@@ -524,16 +524,3 @@ export async function operatorStatus(ctx, keys) {
   return { address: op.address, balance: BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest'])) };
 }
 
-/** 撤销操作员授权（持有人签）：setOperator(容器, 0, 0) */
-export async function revokeOperator({ ctx, wallet, holder, container }) {
-  const data = I.registry.encodeFunctionData('setOperator', [container, '0x0000000000000000000000000000000000000000', 0]);
-  return holderSend(ctx, wallet, getAddress(holder), { to: ctx.registry, data });
-}
-
-export async function operatorOf(ctx, container) {
-  const [op, until] = await Promise.all([
-    read(ctx, ctx.registry, I.registry, 'operatorOf', [container]).then((r) => getAddress(r[0])),
-    read(ctx, ctx.registry, I.registry, 'operatorUntil', [container]).then((r) => Number(r[0])),
-  ]);
-  return { operator: op, until };
-}

@@ -1,4 +1,5 @@
 // TapePack 官网 + 工作台（设计稿 design/Main.html 的组件逻辑，接入真实功能）
+import './fonts.js';
 import { DCLogic, mount } from './dc.js';
 import { wbInitial, wbController, wbVals, guardWindowDrop } from './workbench.js';
 import { adInitial, adController, adVals } from './addr.js';

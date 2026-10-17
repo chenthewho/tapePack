@@ -10,6 +10,9 @@
   },
   "dependencies": {
     "@ethersproject/sha2": "5.8.0",
+    "@fontsource-variable/archivo": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@fontsource/instrument-serif": "5.3.0",
     "@reown/appkit": "1.8.24",
     "@reown/appkit-adapter-ethers": "1.8.24",
     "@tapepack/core": "*",

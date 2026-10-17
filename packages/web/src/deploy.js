@@ -1,5 +1,5 @@
 // 交付 · 直接上链（设计稿 design/Deploy.html）：连接钱包 → 链与容器 → 交易计划 → 上传 → 完成。
-// 临时钱包的写入授权 2 小时自动失效（onchain.OPERATOR_TTL），页面不提供撤销入口。
+// 临时钱包的写入授权 2 小时自动失效（onchain.OPERATOR_TTL），不提供撤销功能。
 // 上传用操作员模式（与 TapeCode 一致，packages/core/src/onchain.mjs）：主钱包只确认「充值」「授权」两笔，
 // 其余由临时钱包逐笔写入，结束自动退回余额。容器里已有 TapePack 档案时自动增量（只传变化的文件）。
 // 状态：组件 state.dp（可渲染的部分）+ 本模块闭包 S（连接、链上下文、计划等不可序列化的部分）。
@@ -318,7 +318,7 @@ export function dpController(comp) {
   /** 失败后重试：重新与链上比对（已写入的文件会跳过），回到计划页 */
   function retry() { if (!S.busy) goStep(2); }
 
-  // —— 找回余额 / 撤销授权 ——
+  // —— 找回余额 ——
   async function checkRecover() {
     try {
       const st = await operatorStatus(S.ctx, keys);
