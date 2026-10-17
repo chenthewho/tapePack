@@ -52,4 +52,5 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 - **Phase 0**（完成）：真实沙盒 13/13、成本模型主网校准（228.4 gas/字节实测）
 - **Phase 1**（本仓库当前）：优化管线（esbuild bundle/minify、sharp 无损图片、永不变大）、`--single`、分链成本、链上 inspect/diff、MCP Server
 - 已完成（Phase 1 后续）：Web 在线压缩站、引用图剪枝、档案分卷 + 大文件分片、分类型基准（[docs/BENCHMARK.md](docs/BENCHMARK.md)）、Web Worker / `import.meta.url` 支持（按需打包）、loader 瘦身（index.html ≤3KB）、真实框架应用兼容（Vite + React 懒加载路由，见 BENCHMARK）
-- 待办：真实容器上链 E2E（需持有者钱包）、扩展/SW 网关真机回归（需已上链站点）、zopfli/字体子集化
+- 真实上链（2026-10-17，X Layer `tape://1.2.344.tape/`）：多页示例站点 5 个文件链上 SHA-256 与产物逐字节一致，首页与 `page2.html` 在浏览器中直接打开正常
+- 待办：网页版部署到 https 域名后的 WalletConnect 真机验证（见 [docs/UPLOAD.md](docs/UPLOAD.md)「待验证」）、更多真实应用 / 框架兼容、增量更新（文本档案按稳定度分卷）、zopfli / 字体子集化
