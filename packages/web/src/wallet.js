@@ -37,54 +37,121 @@ export async function connectInjected(entry) {
   };
 }
 
-// —— WalletConnect ——
+// —— WalletConnect（Reown AppKit）——
+// 与 TapeCode 线上完全同款：AppKit 1.8.24 + ethers 适配器（WalletConnect 2.23.7）、X Layer/BNB/Base、
+// 推荐钱包顺序、关掉邮箱/社交登录等附加功能。币安 App 等手机钱包经它扫码连接。
 const WC_KEY = 'tapepack:wcProjectId';
+const SESSION_FLAG = 'tapepack:appkit'; // 连过才在重开页面时恢复，避免无谓加载 AppKit
 export function wcProjectId() {
   try { return localStorage.getItem(WC_KEY) || import.meta.env.VITE_WC_PROJECT_ID || ''; } catch { return import.meta.env.VITE_WC_PROJECT_ID || ''; }
 }
 export function setWcProjectId(id) { try { localStorage.setItem(WC_KEY, String(id).trim()); } catch {} }
 
-let wcProvider = null;
-async function wcInit() {
-  if (wcProvider) return wcProvider;
-  const projectId = wcProjectId();
-  if (!projectId) throw new Error('缺少 WalletConnect projectId');
-  const { EthereumProvider } = await import('@walletconnect/ethereum-provider');
-  wcProvider = await EthereumProvider.init({
-    projectId,
-    showQrModal: false, // 二维码自己画（不引入 AppKit 弹窗）
-    optionalChains: CHAINS.map((c) => c.chainId),
-    rpcMap: Object.fromEntries(CHAINS.map((c) => [c.chainId, c.rpcs[0]])),
-    metadata: { name: 'TapePack', description: 'DeWEB 链上前端压缩与上链', url: location.origin, icons: [] },
+// WalletConnect 钱包库 ID：MetaMask、OKX、币安、Trust、Bitget 等（与 TapeCode 相同）
+const FEATURED = [
+  'c57ca95b47569778a828d19178114f4db188b89b763c899ba0be274e97267d96',
+  '971e689d0a5be527bac79629b4ee9b925e82208e5168b733496a09c0faed0709',
+  '8a0ee50d1f22f6651afcae7eb4253e52a3310b90af5daef78a8c4929a9bb99d4',
+  '4622a2b2d6af1c9844944291e5e7351a6aa24cd7b23099efac1b2fd875da31a0',
+  '38f5d18bd8522c244bdd70cb4a68e0e718865155811c043f052fb9f1c51de662',
+  '20459438007b75f4f4acb98bf29aa3b800550309646d375da5fd4aac6c2a2c66',
+];
+
+let kitP = null, nets = null;
+function appkit() {
+  if (kitP) return kitP;
+  kitP = (async () => {
+    const projectId = wcProjectId();
+    if (!projectId) throw new Error('缺少 WalletConnect projectId');
+    const [{ createAppKit }, { EthersAdapter }, { xLayer, bsc, base }] = await Promise.all([
+      import('@reown/appkit'), import('@reown/appkit-adapter-ethers'), import('@reown/appkit/networks'),
+    ]);
+    nets = { 196: xLayer, 56: bsc, 8453: base };
+    return createAppKit({
+      adapters: [new EthersAdapter()],
+      networks: [xLayer, bsc, base],
+      defaultNetwork: xLayer,
+      projectId,
+      metadata: { name: 'TapePack', description: 'DeWEB 链上前端压缩与上链', url: location.origin, icons: [location.origin + '/icon.png'] },
+      featuredWalletIds: FEATURED,
+      enableCoinbase: false,
+      themeMode: 'light',
+      themeVariables: { '--w3m-accent': '#2b5bb7' },
+      features: { email: false, socials: false, analytics: false, swaps: false, onramp: false, send: false, history: false, receive: false },
+    });
+  })().catch((e) => { kitP = null; throw e; });
+  return kitP;
+}
+const addrOf = (a) => (a?.isConnected && a.address ? a.address : null);
+const pending = (a) => a?.status === 'connecting' || a?.status === 'reconnecting';
+/** 等 AppKit 的账户状态稳定（不在连接/重连中），返回地址或 null */
+function settled(kit) {
+  return new Promise((res) => {
+    let un = null;
+    const check = () => { const a = kit.getAccount('eip155'); if (pending(a)) return false; un?.(); res(addrOf(a)); return true; };
+    if (!check()) un = kit.subscribeAccount(check, 'eip155');
   });
-  return wcProvider;
-}
-const wcConn = (p) => ({
-  provider: p, account: p.accounts[0], kind: 'wc',
-  name: p.session?.peer?.metadata?.name || 'WalletConnect',
-  disconnect: () => p.disconnect().catch(() => {}),
-});
-
-/** 扫码连接：onUri(uri) 收到配对链接（画二维码 / 手机直接打开） */
-export async function connectWalletConnect(onUri) {
-  const p = await wcInit();
-  if (p.session && p.accounts?.length) return wcConn(p);
-  p.on('display_uri', onUri);
-  try { await p.connect(); } finally { p.removeListener?.('display_uri', onUri); }
-  if (!p.accounts?.length) throw new Error('手机钱包没有返回账户');
-  return wcConn(p);
 }
 
-/** 页面重开时恢复上次的 WalletConnect 会话（不弹任何东西） */
+// AppKit → 标准 EIP-1193：切链走 kit.switchNetwork；其余请求显式带上当前链（TapeCode 同款）
+function appkitConn(kit, account) {
+  const provider = {
+    async request({ method, params }) {
+      if (method === 'eth_chainId') return '0x' + Number(kit.getChainId()).toString(16);
+      if (method === 'eth_accounts' || method === 'eth_requestAccounts') return [account];
+      if (method === 'wallet_switchEthereumChain') {
+        const n = nets[parseInt(params[0].chainId, 16)];
+        if (!n) throw Object.assign(new Error('不支持的链'), { code: 4902 });
+        await kit.switchNetwork(n, { throwOnFailure: true });
+        return null;
+      }
+      if (method === 'wallet_addEthereumChain') return null; // 三条链 AppKit 都已内置
+      const wp = kit.getWalletProvider();
+      if (!wp) throw new Error('钱包连接已断开');
+      return wp.request({ method, params }, `eip155:${Number(kit.getChainId())}`);
+    },
+    on(ev, cb) {
+      let last = account.toLowerCase();
+      if (ev === 'accountsChanged') kit.subscribeAccount((a) => {
+        if (pending(a)) return;
+        const x = (addrOf(a) || '').toLowerCase();
+        if (x !== last) { last = x; cb(x ? [addrOf(a)] : []); }
+      }, 'eip155');
+    },
+    removeListener() {},
+  };
+  return {
+    provider, account, kind: 'wc', name: kit.getWalletInfo?.('eip155')?.name || 'WalletConnect',
+    disconnect: async () => { try { localStorage.removeItem(SESSION_FLAG); } catch {} await kit.disconnect().catch(() => {}); },
+  };
+}
+
+/** 打开 AppKit 连接窗口（扫码 / 选钱包），连上返回连接对象；用户关窗则抛「已取消」 */
+export async function connectWalletConnect() {
+  const kit = await appkit();
+  await kit.ready?.();
+  let addr = await settled(kit);
+  if (!addr) {
+    addr = await new Promise((res) => {
+      let done = false, ua = null, us = null;
+      const fin = (v) => { if (done) return; done = true; ua?.(); us?.(); res(v); };
+      ua = kit.subscribeAccount((a) => { const x = addrOf(a); if (x && !pending(a)) fin(x); }, 'eip155');
+      us = kit.subscribeState((st) => { if (st.open === false) setTimeout(() => fin(addrOf(kit.getAccount('eip155'))), 400); });
+      kit.open({ view: 'Connect' });
+    });
+  }
+  if (!addr) throw new Error('已取消连接');
+  try { localStorage.setItem(SESSION_FLAG, '1'); } catch {}
+  return appkitConn(kit, addr);
+}
+
+/** 页面重开时恢复上次的连接（只在之前连过时加载 AppKit，不弹窗） */
 export async function restoreWalletConnect() {
-  if (!wcProjectId()) return null;
+  try { if (!localStorage.getItem(SESSION_FLAG) || !wcProjectId()) return null; } catch { return null; }
   try {
-    const p = await wcInit();
-    return p.session && p.accounts?.length ? wcConn(p) : null;
+    const kit = await appkit();
+    await kit.ready?.();
+    const addr = await Promise.race([settled(kit), new Promise((r) => setTimeout(() => r(null), 8000))]);
+    return addr ? appkitConn(kit, addr) : null;
   } catch { return null; }
-}
-
-export async function qrDataUrl(text) {
-  const { default: QR } = await import('qrcode');
-  return QR.toDataURL(text, { width: 240, margin: 1 });
 }

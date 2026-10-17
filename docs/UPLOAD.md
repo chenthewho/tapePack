@@ -41,4 +41,6 @@ X Layer 主网实测约 2 秒。结果按钱包缓存，下次连接立即显示
 
 ## WalletConnect
 
-手机钱包（币安钱包 App、OKX、MetaMask 等）扫码连接需要 WalletConnect projectId（在 cloud.reown.com 免费创建项目获得）。配置方式：构建时环境变量 `VITE_WC_PROJECT_ID`，或页面上首次点击时填写（只存在本浏览器）。正式部署时需在 Reown 后台把站点域名加入白名单。
+手机钱包（币安钱包 App、OKX、MetaMask 等）经 **Reown AppKit 1.8.24 + ethers 适配器**（WalletConnect 2.23.7）连接——与 TapeCode 线上同款配置（三条链、推荐钱包顺序、关闭邮箱/社交登录），点「WalletConnect 扫码 / 更多钱包」弹出 AppKit 窗口，可选「Binance Wallet」得到币安专用二维码。曾用底层 `@walletconnect/ethereum-provider` 自绘二维码，币安 App 扫码后停在「正在配对」，故改为与 TapeCode 一致。
+
+需要 projectId（在 dashboard.reown.com 免费创建项目获得）：本地写 `packages/web/.env.local` 的 `VITE_WC_PROJECT_ID`（已加入 .gitignore），或页面首次点击时填写（只存在本浏览器）。`localhost` 无需加白名单；正式部署时在 Reown 后台把站点域名加入白名单（约 15 分钟生效）。

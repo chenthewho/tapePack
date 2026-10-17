@@ -6,7 +6,7 @@ import {
   refundOperator, operatorStatus, revokeOperator, operatorOf,
 } from '@tapepack/core/src/onchain.mjs';
 import { getAddress } from 'ethers';
-import { watchInjected, connectInjected, connectWalletConnect, restoreWalletConnect, wcProjectId, setWcProjectId, qrDataUrl } from './wallet.js';
+import { watchInjected, connectInjected, connectWalletConnect, restoreWalletConnect, wcProjectId, setWcProjectId } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const short = (a) => a.slice(0, 8) + '…' + a.slice(-4);
@@ -50,7 +50,6 @@ export function mountUpload() {
   watchInjected(renderWalletList);
   $('wcBtn').onclick = startWalletConnect;
   $('wcSave').onclick = () => { setWcProjectId($('wcPid').value); $('wcNeed').hidden = true; startWalletConnect(); };
-  $('wcCopy').onclick = () => navigator.clipboard?.writeText($('wcLink').href);
   $('wDisconnect').onclick = disconnect;
   $('boxSel').onchange = () => selectBox($('boxSel').value);
   $('boxAdd').onclick = addBoxByName;
@@ -98,16 +97,14 @@ function renderWalletList(list) {
 
 async function startWalletConnect() {
   if (!wcProjectId()) { $('wcNeed').hidden = false; return; }
-  $('wcBox').hidden = false; $('wcQr').removeAttribute('src'); $('wcHint').textContent = '正在生成二维码…';
+  $('wcBox').hidden = false; $('wcHint').textContent = '正在打开连接窗口…在窗口里选择钱包，或用手机钱包（币安钱包、OKX 等）扫码。';
+  $('wcBtn').disabled = true;
   try {
-    const conn = await connectWalletConnect(async (uri) => {
-      $('wcQr').src = await qrDataUrl(uri);
-      $('wcLink').href = uri;
-      $('wcHint').textContent = '用手机钱包（币安钱包、OKX、MetaMask 等）扫码连接；手机上可直接点「在钱包中打开」。';
-    });
+    const conn = await connectWalletConnect();
     $('wcBox').hidden = true;
     onConnected(conn);
-  } catch (e) { $('wcHint').textContent = '连接失败：' + (e.message || e); }
+  } catch (e) { $('wcHint').textContent = (e.message === '已取消连接' ? '' : '连接失败：') + (e.message || e); }
+  finally { $('wcBtn').disabled = false; }
 }
 
 function onConnected(conn) {

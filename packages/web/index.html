@@ -49,7 +49,6 @@ a{color:var(--accent)}
 .step select,.step input[type=text]{width:100%;max-width:440px}
 .step input[type=text]{font:14px/1 inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line)}
 #wList button,#wOff>button{margin:0 8px 8px 0;font-size:14px;padding:8px 14px}
-#wcBox img{width:200px;height:200px;display:block;margin:8px 0;background:#f4f4f4;border-radius:8px}
 button.link{border:0;background:none;color:var(--dim);padding:4px 6px;font-size:13px;margin:0}
 #upGo{width:100%;padding:14px;font-size:16px;border-radius:10px;margin:4px 0 0}
 #upRun{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:4px}
@@ -125,13 +124,12 @@ button.link{border:0;background:none;color:var(--dim);padding:4px 6px;font-size:
     <div id="wOff">
       <div id="wList"></div>
       <div id="wNone" class="note" style="margin-bottom:8px">没有检测到浏览器钱包扩展。</div>
-      <button id="wcBtn">WalletConnect 扫码（手机钱包）</button>
+      <button id="wcBtn">WalletConnect 扫码 / 更多钱包</button>
       <div id="wcNeed" hidden style="margin-top:8px">
         <div class="note">WalletConnect 需要一个 projectId（在 cloud.reown.com 免费创建项目获得，只保存在本浏览器）。</div>
         <input type="text" id="wcPid" placeholder="WalletConnect projectId" style="max-width:320px"> <button id="wcSave" style="font-size:14px;padding:8px 14px">保存并连接</button>
       </div>
-      <div id="wcBox" hidden><img id="wcQr" alt="WalletConnect 二维码"><div class="note" id="wcHint"></div>
-        <a id="wcLink" href="#">在钱包中打开</a> <button id="wcCopy" class="link">复制链接</button></div>
+      <div id="wcBox" hidden><div class="note" id="wcHint"></div></div>
     </div>
     <div id="wOn" hidden><span class="mono" id="wAddr"></span> <span class="note" id="wName"></span> <button id="wDisconnect" class="link">断开</button></div>
   </div></div>
