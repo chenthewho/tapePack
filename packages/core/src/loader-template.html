@@ -13,6 +13,9 @@
   'use strict';
   var G = __TPK_GROUPS__;
   var E = __TPK_EMBED__;   // 内嵌模式：[[path, gzipFlag, base64], ...]；null 时走 fetch
+  // 多页站点：每个 HTML 页面在链上有一个极小入口文件，设 TPK = [本页路径, 到站点根的相对前缀]
+  // 再引用共享的 tpk-loader.js。有扩展名的路径不走 fallback（SPEC §6），所以每页都得真实存在。
+  var R = window.TPK || null;
 
   // —— 极小错误页（双语，风格对齐 TapeKit 生态：无表情符号）——
   function fail(msg, en) {
@@ -72,7 +75,7 @@
     for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     return take(u8, g[1], g[0]).then(ingest);
   }) : G.map(function (g) {
-    return fetch(g[0]).then(function (r) {
+    return fetch((R ? R[1] : '') + g[0]).then(function (r) {
       if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
       return r.arrayBuffer();
     }).then(function (ab) {
@@ -83,7 +86,7 @@
     var b = files.get('.tpk-boot.js');
     if (!b) throw new Error('no boot in bundle');
     files.delete('.tpk-boot.js');
-    window.__tpk = { f: files, fail: fail };
+    window.__tpk = { f: files, fail: fail, r: R };
     var s = document.createElement('script');
     s.src = URL.createObjectURL(new Blob([b], { type: 'text/javascript' }));
     s.onerror = function () { fail('boot script blocked'); };
@@ -95,10 +98,10 @@
 </script>
 <script type="tpk/boot">
 // 渲染段：打包时从 loader 模板摘出、最小化，作为 .tpk-boot.js 放进 gzip 档案。
-// 输入 window.__tpk = { f: Map<path, Blob 无类型>, fail }。
+// 输入 window.__tpk = { f: Map<path, Blob 无类型>, fail, r: 多页入口提示或 null }。
 (function (T) {
   'use strict';
-  var files = T.f, fail = T.fail;
+  var files = T.f, fail = T.fail, R = T.r;
   delete window.__tpk;
   var td = new TextDecoder();
 
@@ -155,8 +158,9 @@
 
   // 渲染入口页
   function render(files) {
-    var route = '';
-    try { route = decodeURIComponent(location.pathname).replace(/^\/+|\/+$/g, ''); } catch (e) {}
+    // 路由：多页入口文件直接告知本页路径（沙盒查看器里 location 不是站点路径）；否则读地址栏
+    var route = R ? R[0] : '';
+    if (!R) try { route = decodeURIComponent(location.pathname).replace(/^\/+|\/+$/g, ''); } catch (e) {}
     var entry = 'index.html';
     var cands = route ? [route, route + '.html', route + '/index.html'] : [];
     for (var i = 0; i < cands.length; i++) if (files.has(cands[i])) { entry = cands[i]; break; }
@@ -166,10 +170,11 @@
       var doc = new DOMParser().parseFromString(td.decode(ab), 'text/html');
       var dir = entry.indexOf('/') < 0 ? '' : entry.slice(0, entry.lastIndexOf('/') + 1);
 
-      // 站内路径解析：优先相对当前文档目录（预览沙盒的 base 是 site.tape.invalid/，
-      // SW 网关是真域名 /，本机直开是子目录）；其次按根绝对路径。命中档案才算。
+      // 站内路径解析：相对引用按当前文档解析，再去掉站点根前缀得到档案路径（预览沙盒的根是
+      // site.tape.invalid/，SW 网关是真域名 /，本机直开是子目录）；其次按根绝对路径。命中档案才算。
+      // 多页入口给出到根的相对前缀，子目录页面（docs/a.html）也能对齐到根。
       var baseDir = '';
-      try { baseDir = new URL('.', document.baseURI).href; } catch (e) {}
+      try { baseDir = new URL(R ? R[1] || '.' : '.', document.baseURI).href; } catch (e) {}
       function toPath(ref) {
         try {
           var u = new URL(String(ref), document.baseURI);

@@ -8,7 +8,7 @@ import { transform } from 'esbuild';
 import { gzipSync } from 'node:zlib';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
-import { renderLoaderHtml, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from './assemble.mjs';
+import { renderEntries, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from './assemble.mjs';
 import { pruneUnreferenced } from './prune.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
@@ -96,8 +96,12 @@ export async function pack(siteDir, outDir, opts = {}) {
         }
         return minifyHtml(tpl).replace(/<!doctype html>/i, '<!doctype html>');
       };
-  const loaderHtml = await renderLoaderHtml(template, files, groups, { embed: opts.single ? groupBytes : null, minify, title: opts.title });
-  outputs.unshift({ path: 'index.html', bytes: new Uint8Array(Buffer.from(loaderHtml, 'utf8')), contentType: 'text/html; charset=utf-8', group: 'loader' });
+  // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
+  const entries = await renderEntries(template, files, groups, { embed: opts.single ? groupBytes : null, minify, title: opts.title, pages: opts.pages });
+  outputs.unshift(...entries.map((e) => ({
+    path: e.path, bytes: new Uint8Array(Buffer.from(e.text, 'utf8')),
+    contentType: /\.js$/.test(e.path) ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8', group: 'loader',
+  })));
 
   // single 模式：档案已内嵌进 loader，不再作为独立文件产出（部署只需一个 index.html）
   const deliverables = opts.single ? outputs.filter((o) => o.group === 'loader') : outputs;
@@ -108,6 +112,7 @@ export async function pack(siteDir, outDir, opts = {}) {
   fs.writeFileSync(path.join(outDir, 'tpack-manifest.json'), JSON.stringify({
     format: 'tapepack/0',
     entry: 'index.html',
+    entries: outputs.filter((o) => o.group === 'loader').map((o) => o.path), // 链上入口文件（多页站点每页一个 + tpk-loader.js）
     single: !!opts.single,
     groups: groups.map(([p, gz]) => ({ path: p, gzip: !!gz })),
     splitFiles: splits.map((s) => ({ path: s.path, parts: s.parts })),
@@ -139,7 +144,7 @@ function buildReport(rawFiles, optimizedFiles, outputs, stages, opts, pruned = [
       ratio: +(after / before).toFixed(4),
       savedPct: Math.round((1 - after / before) * 1000) / 10,
       filesList: outputs.map((o) => ({ path: o.path, bytes: o.bytes.length, group: o.group })),
-      loaderBytes: outputs.find((o) => o.group === 'loader')?.bytes.length ?? 0,
+      loaderBytes: outputs.filter((o) => o.group === 'loader').reduce((s, o) => s + o.bytes.length, 0),
     },
     gasEstimate: { naive, packed, savedPct: Math.round((1 - Number(packed.gasTotal) / Number(naive.gasTotal)) * 1000) / 10 },
   };

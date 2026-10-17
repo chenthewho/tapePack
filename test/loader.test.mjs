@@ -40,3 +40,20 @@ test('渲染段：opts.worker 可强制覆盖自动判断', () => {
   assert.ok(renderBootJs(template, site('1'), { worker: true }).includes('workerShim'));
   assert.ok(!renderBootJs(template, site('new Worker("w.js")'), { worker: false }).includes('workerShim'));
 });
+
+test('多页入口：每个 HTML 一个极小入口 + 共享 tpk-loader.js；子目录页面带到根的前缀', async () => {
+  const { renderEntries } = await import('../packages/core/src/assemble.mjs');
+  const files = [
+    { path: 'index.html', bytes: enc.encode('<title>首页</title>') },
+    { path: 'docs/a.html', bytes: enc.encode('<title>A & B</title>') },
+    { path: 'app.js', bytes: enc.encode('1') },
+  ];
+  const out = await renderEntries(template, files, [['g0.tpk', 1]]);
+  assert.deepEqual(out.map((e) => e.path), ['tpk-loader.js', 'index.html', 'docs/a.html']);
+  const a = out.find((e) => e.path === 'docs/a.html').text;
+  assert.ok(a.includes('var TPK=["docs/a.html","../"]') && a.includes('src="../tpk-loader.js"') && a.includes('<title>A &amp; B</title>'));
+  assert.ok(a.length < 800 && !a.includes('parseTpk'));
+  assert.doesNotThrow(() => new vm.Script(out[0].text));
+  // 单页站点保持内联入口
+  assert.deepEqual((await renderEntries(template, files.slice(0, 1), [['g0.tpk', 1]])).map((e) => e.path), ['index.html']);
+});

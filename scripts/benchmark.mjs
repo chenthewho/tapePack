@@ -91,7 +91,8 @@ for (const name of SITES) {
   checks.keptMatch = reassembled.size === keptPaths.length;
   checks.splitPartsAssembled = (manifest.splitFiles || []).every((s) => reassembled.has(s.path));
   // 4) loader 配置
-  const loader = new TextDecoder().decode(outputs.find((o) => o.path === 'index.html').bytes);
+  // 多页站点的档案配置在共享 tpk-loader.js 里；单页在 index.html 里
+  const loader = outputs.filter((o) => o.group === 'loader').map((o) => new TextDecoder().decode(o.bytes)).join('\n');
   checks.loaderGroups = manifest.groups.every((g) => loader.includes('"' + g.path + '"'));
 
   results.push({

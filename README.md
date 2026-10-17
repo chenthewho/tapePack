@@ -10,7 +10,7 @@ DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自�
 
 ```bash
 npm install
-npm test                                   # 29/29（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
+npm test                                   # 31/31（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
 npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
 npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
 ```
@@ -37,7 +37,8 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 
 | 模式 | 文件 | 适用 |
 |---|---|---|
-| 双文件（默认） | `index.html`（loader 引导段 ~3KB；渲染段在档案内）+ `g0.tpk`（gzip 文本组）+ `g1.tpk`（存储组，可选） | 常规 |
+| 双文件（默认） | `index.html`（loader 引导段 ~3KB；渲染段在档案内）+ `g0.tpk`（gzip 文本组）+ `g1.tpk`（存储组，可选） | 单页站点 |
+| 多页（自动） | `tpk-loader.js`（共享引导）+ 每个 HTML 页一个 ~200B 入口 + 档案组 | 多页站点：每页 URL 可直达（有扩展名的路径不走 fallback） |
 | `--single` | 单个 `index.html`（base64 内嵌档案） | fetch 链路意外时的逃生门 |
 
 更新用 `diff`：以链上文件为粒度做内容寻址比对，只重传变更的组。

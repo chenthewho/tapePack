@@ -7,7 +7,7 @@ import * as esbuild from 'esbuild-wasm';
 import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
 import { unzipSync, zipSync, strToU8 } from 'fflate';
 import { encodeTpk } from '@tapepack/core/src/tpk.mjs';
-import { renderLoaderHtml, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from '@tapepack/core/src/assemble.mjs';
+import { renderEntries, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from '@tapepack/core/src/assemble.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
@@ -163,8 +163,9 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     if (m) { const r = await es.transform(m[1], { minify: true, target: 'es2020' }); tpl = tpl.replace(m[0], '<script>' + r.code + '</script>'); }
     return minifyHtml(tpl);
   };
-  const loaderHtml = await renderLoaderHtml(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify });
-  outputs.unshift({ path: 'index.html', bytes: enc.encode(loaderHtml), group: 'loader' });
+  // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
+  const entries = await renderEntries(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify });
+  outputs.unshift(...entries.map((e) => ({ path: e.path, bytes: enc.encode(e.text), group: 'loader' })));
 
   const deliverables = single ? outputs.filter((o) => o.group === 'loader') : outputs;
   const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
@@ -180,7 +181,7 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
       files: deliverables.length, bytes: after,
       ratio: +(after / before).toFixed(4), savedPct: Math.round((1 - after / before) * 1000) / 10,
       filesList: deliverables.map((o) => ({ path: o.path, bytes: o.bytes.length, group: o.group })),
-      loaderBytes: deliverables.find((o) => o.group === 'loader').bytes.length,
+      loaderBytes: deliverables.filter((o) => o.group === 'loader').reduce((s, o) => s + o.bytes.length, 0),
     },
     gasEstimate: { naive: naive.gasTotal, packed: packed.gasTotal, savedPct: Math.round((1 - Number(packed.gasTotal) / Number(naive.gasTotal)) * 1000) / 10 },
   };

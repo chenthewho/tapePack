@@ -129,6 +129,36 @@ export function renderLoaderHtml(template, files, groups, opts = {}) {
   return opts.minify(tpl);
 }
 
+export const LOADER_JS = 'tpk-loader.js'; // 多页站点共享的引导脚本
+
+/**
+ * 链上入口文件。单页站点：只有 index.html（内联引导段）。
+ * 多页站点：内核对有扩展名的路径不走 fallback（SPEC §6），档案里的 page2.html 直接访问会 404，
+ * 所以每个 HTML 页面在原路径放一个极小入口（~150B：本页标题 + TPK 路由提示 + 引用共享
+ * tpk-loader.js），引导段只上链一份。
+ * @param {{ pages?: boolean }} [opts] pages：强制多页/单页入口；缺省按 HTML 页数（>1 即多页）
+ *   其余同 renderLoaderHtml
+ * @returns {Promise<Array<{ path: string, text: string }>>}
+ */
+export async function renderEntries(template, files, groups, opts = {}) {
+  const html = await renderLoaderHtml(template, files, groups, opts);
+  const pages = files.filter((f) => /\.html?$/i.test(f.path)).map((f) => f.path);
+  if (!(opts.pages ?? pages.length > 1)) return [{ path: 'index.html', text: html }];
+  if (files.some((f) => f.path === LOADER_JS)) throw new Error(`站点自带 ${LOADER_JS}，与 tapePack 引导脚本重名`);
+  const m = html.match(/<script>([\s\S]*?)<\/script>/);
+  const td = new TextDecoder();
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const out = [{ path: LOADER_JS, text: m[1].trim() + '\n' }];
+  for (const f of files) {
+    if (!pages.includes(f.path)) continue;
+    const root = '../'.repeat(f.path.split('/').length - 1);
+    const t = td.decode(f.bytes).match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const tag = '<script>var TPK=' + JSON.stringify([f.path, root]) + '</script><script src="' + root + LOADER_JS + '"></script>';
+    out.push({ path: f.path, text: html.replace(m[0], () => tag).replace(/<title>[\s\S]*?<\/title>/, () => '<title>' + esc(t ? t[1].trim().slice(0, 120) : '') + '</title>') });
+  }
+  return out;
+}
+
 /**
  * loader 渲染段（.tpk-boot.js）：从模板摘出，按需剥离 Worker 支持。调用方最小化后作为
  * { path: BOOT_PATH } 文件加入档案（文本组，享受 gzip），再 buildOutputs。

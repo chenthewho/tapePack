@@ -22,9 +22,8 @@
 // ?site=site|site2 选择被测产物目录（site=双文件模式，site2=single 内嵌模式）
 const SITE = new URLSearchParams(location.search).get('site') || 'site';
 const manifest = await (await fetch('/' + SITE + '/tpack-manifest.json')).json();
-const packedPaths = manifest.single
-  ? ['index.html']
-  : ['index.html', ...manifest.groups.map((g) => g.path)];
+const entries = manifest.entries || ['index.html']; // 多页站点：每页入口 + tpk-loader.js
+const packedPaths = manifest.single ? entries : [...entries, ...manifest.groups.map((g) => g.path)];
 const files = new Map();
 for (const p of packedPaths) {
   const r = await fetch('/' + SITE + '/' + p);
@@ -55,8 +54,9 @@ addEventListener('message', (ev) => {
   if (ev.source !== f.contentWindow || !ev.data) return;
   const m = ev.data;
   if (m.type === 'hp-ready') {
-    // 忠实复刻 viewer：入口页先给；本站无 .js 链上文件 → g0/g1 只能经 hp-need 按需取
-    const initial = [{ path: 'index.html', bytes: files.get('index.html').slice().buffer }];
+    // 忠实复刻 viewer（loadEntry）：入口页 + 链上全部 .js 预取（tpk-loader.js）；g0/g1 只能经 hp-need 按需取
+    const initial = ['index.html', ...packedPaths.filter((p) => /\.m?js$/i.test(p))]
+      .map((p) => ({ path: p, bytes: files.get(p).slice().buffer }));
     f.contentWindow.postMessage({ type: 'hp-render', files: initial, entry: 'index.html', known: packedPaths }, '*', initial.map((x) => x.bytes));
   } else if (m.type === 'hp-need') {
     window.__results.needs.push(m.path);

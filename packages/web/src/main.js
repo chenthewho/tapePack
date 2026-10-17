@@ -148,12 +148,16 @@ const GROUP_DESC = {
   text: '文本档案：HTML/JS/CSS 等合并后单流 gzip（浏览器原生解压）',
   stored: '存储档案：图片/字体/wasm 等已压缩资产，原样保存',
 };
+function loaderDesc(p) {
+  if (p === 'tpk-loader.js') return '共享引导脚本（多页站点各入口共用，原生 API 解压）';
+  return p === 'index.html' ? GROUP_DESC.loader : '页面入口（~150B，使 ' + p + ' 可直接访问；内容在档案里）';
+}
 function renderArtifacts(outputs) {
   const tb = $('artifacts').querySelector('tbody'); tb.textContent = '';
   for (const o of outputs) {
     const tr = document.createElement('tr');
     const name = document.createElement('td'); name.className = 'mono'; name.textContent = o.path;
-    const desc = document.createElement('td'); desc.className = 'note'; desc.textContent = GROUP_DESC[o.group] || o.group;
+    const desc = document.createElement('td'); desc.className = 'note'; desc.textContent = o.group === 'loader' ? loaderDesc(o.path) : GROUP_DESC[o.group] || o.group;
     const size = document.createElement('td'); size.className = 'mono'; size.style.textAlign = 'right'; size.textContent = fmt(o.bytes.length);
     const act = document.createElement('td');
     const btn = document.createElement('button'); btn.style.fontSize = '13px'; btn.style.padding = '4px 12px'; btn.textContent = '下载';
