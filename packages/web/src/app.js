@@ -1,0 +1,592 @@
+// TapePack 官网 + 工作台（设计稿 design/Main.html 的组件逻辑，接入真实功能）
+import { DCLogic, mount } from './dc.js';
+import { wbInitial, wbController, wbVals, guardWindowDrop } from './workbench.js';
+import { adInitial, adController, adVals } from './addr.js';
+import { dpInitial, dpController, dpVals } from './deploy.js';
+
+export class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    let lang = 'zh';
+    try { const v = window.localStorage.getItem('tp-lang'); if (v === 'en' || v === 'zh') lang = v; } catch (err) {}
+    this.state = { lang, tab: 'upload', addr: '', faq: 0, active: 'top', prog: 0, cnt: 0, res: 1, wallet: null, walletIdx: -1, walletOpen: false, walletMenu: false, wal: null, walletList: [], walletErr: '', wb: wbInitial(), ad: adInitial(), dp: dpInitial() };
+    this._D = this._dicts();
+    this._wb = wbController(this);
+    this._ad = adController(this);
+    this._dp = dpController(this);
+    this._onAddrResult = () => {
+      this.setState({ res: 0 });
+      this._tween('res', 1200);
+      setTimeout(() => document.getElementById('save')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    };
+    if (import.meta.env.DEV) window.__tpWb = this._wb; // 开发调试：自动化里直接喂文件集
+    this._t0 = performance.now();
+    this._titleDefs = [{ i: 1, id: 'how', label: 'HOW' }, { i: 2, id: 'try', label: 'TRY' }, { i: 3, id: 'works', label: 'WORKS' }, { i: 4, id: 'faq', label: 'FAQ' }];
+    this._ticks = Array.from({ length: 101 }, (_, k) => ({ top: k + '%', major: k % 5 === 0, w: k % 5 === 0 ? '20px' : '10px', o: k % 5 === 0 ? 0.8 : 0.4, n: k }));
+    // —— 刻度尺：悬停显示视窗框，点击 / 拖动跳转 ——
+    const rulerParts = () => {
+      const rl = document.querySelector('[data-ruler-root]');
+      return rl ? { rl, win: rl.querySelector('[data-r="win"]'), bar: rl.querySelector('[data-r="hover"]') } : null;
+    };
+    const jump = (y, H, behavior) => {
+      const docH = document.documentElement.scrollHeight, vh = window.innerHeight;
+      window.scrollTo({ top: Math.max(0, Math.min(docH - vh, (y / H) * docH - vh / 2)), behavior });
+    };
+    this._rulerMove = (e) => {
+      const p = rulerParts();
+      if (!p) return;
+      const r = p.rl.getBoundingClientRect();
+      const y = Math.max(0, Math.min(r.height, e.clientY - r.top));
+      const wh = Math.max(16, (r.height * window.innerHeight) / document.documentElement.scrollHeight);
+      p.win.style.height = wh + 'px';
+      p.win.style.transform = 'translate3d(0,' + Math.max(0, Math.min(r.height - wh, y - wh / 2)).toFixed(1) + 'px,0)';
+      p.win.style.opacity = '1';
+      p.bar.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
+      p.bar.style.opacity = '1';
+      if (this._drag && !(e.buttons & 1)) this._drag = false;
+      if (this._drag) jump(y, r.height, 'instant');
+    };
+    this._rulerLeave = () => {
+      if (this._drag) return;
+      const p = rulerParts();
+      if (p) { p.win.style.opacity = '0'; p.bar.style.opacity = '0'; }
+    };
+    this._rulerDown = (e) => {
+      const p = rulerParts();
+      if (!p) return;
+      this._drag = true;
+      try { p.rl.setPointerCapture(e.pointerId); } catch (err) {}
+      const r = p.rl.getBoundingClientRect();
+      jump(e.clientY - r.top, r.height, 'smooth');
+      e.preventDefault();
+    };
+    this._rulerUp = (e) => {
+      this._drag = false;
+      const p = rulerParts();
+      try { if (p) p.rl.releasePointerCapture(e.pointerId); } catch (err) {}
+    };
+  }
+  // —— 中英文案 ——
+  _dicts() {
+    const zh = {
+      homeAria: 'TapePack 首页', navAria: '主导航', idxAria: '章节索引', langLabel: '语言', footAria: '页脚',
+      nav: ['怎么用', '试一试', '原理', '常见问题'],
+      connect: '连接钱包', walletMenuAria: '钱包已连接，打开菜单', disconnect: '断开连接', start: '▶ 开始压缩', seeSave: '看看能省多少',
+      h1a: '体积更小，文件更少，', h1b: '费用更低。',
+      subA: '上传到链上的费用由', subB: '数据大小', subC: '和', subD: '文件数量', subE: '决定，TapePack 把两者一起降下来。',
+      bigA: '以更低的存储成本，支持', bigB: '大型 DeWEB 应用', bigC: '完整上传至链上。',
+      cassetteAria: '卡带示意：单页应用，原始 96.0 KB，压缩后 18.9 KB', tapeLabel: 'spa.tpk — 单页应用示例',
+      ledLabel: 'DeWEB 应用上传到链上，平均节省费用', ledAria: '50% 到 80%', ledEx: '示例 · 单页应用：96.0 KB → 18.9 KB，6 个文件 → 2 个，费用 −80.2%',
+      secHow: '怎么用', howH2: '三步，上传到链上。',
+      steps: [['拖入站点', '文件夹或 zip，留在你的电脑里。'], ['一键压缩', '无损压缩，几秒出结果。'], ['连接钱包上传', '连上钱包确认即可，也能交给 TapeCode。']],
+      orig: '原始', packed: '压缩后', txDone: '2 笔交易 · 已上传',
+      trust: ['浏览器本地处理', '无损压缩', '网站无需改动'],
+      secTry: '现在试试', local: '文件不离开本机', tryH2: '试试你的站点。', entryAria: '入口',
+      tabUpload: '选择站点文件', tabAddr: '已在链上的站点',
+      dropTitle: '把站点文件夹或 zip 拖到这里', dropSub: '在浏览器里压缩，马上告诉你能省多少。', chooseFiles: '选择文件', trySample: '用示例站点试试',
+      addrTitle: '已经在链上了？看看使用 TapePack 能省多少。', addrLabel: '站点名或容器地址', addrPh: 'xxx.tape 或 0x…', addrSubmit: '看看能省多少 →', loading: '正在读取链上文件…',
+      resHead: '能省多少', resChain: 'BNB Chain · 自动识别', resH3: '用 TapePack 重新上传，可以省下', fee: '费用', approx: '约合',
+      current: '现在链上的版本', curSize: '96.0 KB · 6 个文件', withTp: '用 TapePack', newSize: '18.9 KB · 2 个文件',
+      deployOn: '连接钱包重新上传 →', deployOff: '连接钱包重新上传 →', deployNote: '预估值，以实际交易为准',
+      secWorks: '工作原理', worksH2: '先压缩，再上传到链上。',
+      w1t: '你的站点', w1d: 'HTML、JS、CSS、图片，原样拖进来。',
+      w2v: '剪枝 · 合并 · gzip', w2t: '浏览器内压缩', w2d: '去掉没用到的文件，其余打包压缩，无损。',
+      archive: '.tpk 档案', w3t: '只把压缩包传到链上', w3d: '一个约 3 KB 的引导页，加一个压缩档案。',
+      w4t: '打开时自动解压', w4d: '浏览器原生解压，页面和原来一模一样。',
+      fA: '上传费用 ≈ ', fB: '数据大小', fC: ' × 每字节单价 + ', fD: '文件数', fE: ' × 每个文件的固定开销',
+      fNote: '每字节约 216 gas · 每个文件（每 24 KB 一段）另加约 7.7 万 gas · gas 是链上的计费单位，按当时的 gas 价格和币价折算成钱 · L2 另计 L1 数据费',
+      secFaq: '常见问题',
+      faqs: [
+        ['压缩会影响网站功能吗？', '不会。压缩是无损的，产物在未修改的 TapeKit 下直接运行。已经压缩过的 wasm、视频几乎省不了。'],
+        ['我的文件会传到你们的服务器吗？', '不会。压缩全部在你的浏览器里完成。TapePack 本身就整站部署在 DeWEB 上：每一个文件都存在链上，任何人都能按站点名逐字节读出、核对 SHA-256，每次更新都是一笔可追溯的链上交易。没有后端服务器，也就没有接收文件的地方——没有黑盒，透明可审查。'],
+        ['省多少是怎么算的？', '费用由两部分组成：数据大小（每字节约 216 gas）和文件数量（每个文件约 7.7 万 gas 的固定开销）。TapePack 压缩体积、合并小文件，两部分一起降。gas 是链上的计费单位，按当时的 gas 价格和币价折算成钱，以实际交易为准。'],
+        ['已经在链上的站点能用吗？', '能。输入站点地址读取链上文件，压缩后只重传变化的部分。'],
+      ],
+      ctaA: '按下 ', ctaB: '，', ctaC: '开始省钱。',
+      docs: '文档', bench: '基准报告',
+      close: '关闭', connectTitle: '连接钱包', connectArrow: '连接 →',
+      confirmA: '请在 ', confirmB: ' 中确认连接…',
+      namePh: '[名字].tape', walletWord: '钱包', walletN: (n) => '[钱包 ' + n + ']',
+      // —— 部署 ——
+      dpTitle: '交付 · 直接上链', dpSideB: '主钱包只确认 2 笔 · 断点可续', dpStepsAria: '上链步骤',
+      dpSteps: ['连接钱包', '链与容器', '交易计划', '上传', '完成'],
+      detectedN: (n) => '检测到 ' + n + ' 个浏览器钱包', detectedNone: '没有检测到浏览器钱包',
+      wcSub: '手机钱包扫码（币安、OKX 等）', noWc: '没有配置 WalletConnect projectId（VITE_WC_PROJECT_ID），暂时只能用浏览器扩展钱包。',
+      pickWallet: '选择一个钱包', noWalletHint: '没有钱包？也可以下载 zip，交给 TapeCode 上传部署。', keyNote: '本站只请求签名，不接触、不保存你的私钥。',
+      connectedAs: (a, n) => '已连接 · ' + a + ' · ' + n,
+      pickChainH2: '选择链与容器', chainAria: '链', boxAria: '容器', l2Note: 'L2 · 含 L1 数据费',
+      boxNotOpened: '未开通：容器还没付开通费，不能写入', boxLive: (d) => '已公开 · 有效期至 ' + d, boxOpened: '已开通，未公开（可以上传，访客暂时打不开）',
+      scanning: (c) => '正在扫描你在 ' + c + ' 上持有的电路…', scanProg: (cpu, p) => '核对持有的电路编号…（处理器 ' + cpu + '，' + p + '）',
+      scanFail: (m) => '扫描失败：' + m + '（可以按站点名添加）', noBoxes: (c) => '没有找到你在 ' + c + ' 上持有的电路容器。',
+      notHolderFixed: '当前钱包不是这个站点容器的持有人，换成持有人钱包再上传。', notHolder: (name, h) => name + ' 的持有人不是当前钱包（' + h + '）',
+      rescan: '刷新', addByName: '按站点名添加', addBtn: '添加',
+      diffNote: '容器里已有 TapePack 站点时自动比对，只传变化的文件。', makePlan: '生成交易计划 →',
+      recoverText: (a, addr) => '上次上传有 ' + a + ' 留在临时钱包 ' + addr + '。', recoverBtn: '找回',
+      recovering: '正在退回临时钱包余额…', recovered: (a) => '已退回 ' + a, dust: '余额不足以支付转账手续费，已清理', recoverFail: '退回失败：',
+      planHead: '交易计划', planBaseStart: '正在读取链上现有档案…', planBase: (p) => '正在读取链上现有档案：' + p, planDiff: '正在与链上逐个比对…',
+      planFail: '生成计划失败', replan: '重新生成',
+      planH2: (n, g) => n + ' 笔写入交易，' + g + ' gas', planSame: '链上已是最新，无需上传。',
+      colFile: '文件', colChunks: '分块', colGas: '预估 Gas', colFee: '费用', total: '合计',
+      opFallback: (p) => '设置回退页 ' + p, opRemove: (p) => '删除 ' + p,
+      incNote: (c, r, d) => '增量更新：站点里 ' + c + ' 个文件有变化' + (r ? '、删除 ' + r + ' 个' : '') + '，只传增量卷 d' + d + '。',
+      skippedN: (n) => n + ' 个文件与链上一致，跳过。', rawCompare: (n, p) => '原样部署需要 ' + n + ' 笔，Gas 多 ' + p + '%。',
+      opNote: '另需主钱包确认 1–2 笔：给临时钱包充值、授权它写入 24 小时；写完自动退回余额。交易发往 SiteRegistry 合约。',
+      rmLeft: (n, list) => '同时删除链上多余的 ' + n + ' 个文件（' + list + '）',
+      startSign: '开始上传 ▶', incDiff: 'diff',
+      sigHead: '上传进度', confirmedOf: '个文件已确认', sigRunning: '上传中', sigPaused: '已暂停', sigDone: '已完成', sigStopping: '正在停止…',
+      sigPlan: '0 / 2', sigCount: (n) => n + ' / 2',
+      rowFund: (a) => '给临时钱包充值' + (a ? ' ' + a : ''), rowAuth: '授权临时钱包写入 24 小时',
+      stSign: '请在钱包中确认…', stWrite: (i, n) => '写入中 · 第 ' + i + ' / ' + n + ' 块', stDone: '已确认', stSkip: '不需要（余额足够 / 授权仍有效）',
+      stRejected: '钱包拒绝了签名', stFail: '失败', stMaybe: '如需要',
+      rejected: '钱包拒绝了签名', runFail: '上传中断：', runKeep: '已确认的交易保留在链上；临时钱包余额已尝试退回。重试会先与链上比对，只传剩下的文件。',
+      retryBtn: '重新比对后重试', stopBtn: '停止（当前这笔确认后）', refunding: (a) => '退回剩余 ' + a + ' 到你的钱包…',
+      doneTitle: '站点已上链。', doneStopped: '已停止，部分文件已上链。', copy: '复制', copied: '已复制站点地址', copiedGw: '已复制网关链接', copyFail: '复制失败，请手动选择地址',
+      spentLabel: '实际花费', savedLabel: '比原样部署省', txLabel: '交易', txsN: (n) => n + ' 笔 ↗', refundedNote: (a) => '已退回 ' + a,
+      share: '分享', openTapeKit: '在 TapeKit 中打开',
+      verifyOk: '✓ 读链复核：上传的文件与本地一致', verifyBad: (l) => '✗ 读链复核不一致：' + l,
+      nextTip: '下次更新选同一个容器，只重传变化的部分，再省一次。',
+      sumAria: '本次部署', sumArtifacts: '产物', sumChain: '链', sumTarget: '目标', sumFee: '费用', sumSig: '主钱包确认',
+      backBtn: '← 上一步',
+      // —— 工作台 ——
+      chooseDir: '选择文件夹', chooseZip: '选择 zip', dropDrag: '松手，插入磁带', reading: '正在读取文件…',
+      dropNote: '本地处理，不上传服务器 · 单文件 >8.4 MB 自动分片 · 整站上限 64 MB',
+      tooBig: (s) => '整站超出上限：' + s + '（上限 64 MB）。最大的 5 个文件：',
+      viewerWarn: (size, n) => '压缩后 ' + size + ' · ' + n + ' 个文件，超过 TapeKit 预览查看器的整站预读上限（32 MB / 2,000 个文件）：查看器打不开，浏览器扩展和网关可以正常访问。',
+      errNoIndex: '没找到根目录的 index.html。请选择构建产物目录（如 dist/），或根目录含 index.html 的 zip。',
+      errPacked: '这已经是 TapePack 压缩过的产物（含 .tpk），不用再压缩，可以直接上链。', errEmpty: '没有读到文件。', errRead: '读取失败', errPack: '压缩失败',
+      anaTitle: '压缩前分析',
+      anaSum: (n, size, multi, worker) => n + ' 个文件 · ' + size + ' · 入口 index.html · ' + (multi ? '多页' : '单页') + ' · ' + (worker ? '含 Worker' : '无 Worker'),
+      anaEntry: '入口', willPrune: '将剪枝', keptTag: '保留', keepIt: '保留',
+      moreFiles: (n) => '…另有 ' + n + ' 个较小的文件',
+      rawLine: (g) => '不压缩直接上链 · ' + g + ' gas',
+      anaHint: '没被页面引用的文件（README、source map 等）不会上链；确实需要的，勾「保留」。',
+      packBtn: '▶ 压缩', reselect: '重新选择',
+      packingTitle: '压缩中', stPrune: '剪枝', stCode: '压缩代码', stImage: '图片优化', stArchive: '生成档案', stVerify: '校验',
+      pruneN: (n) => '−' + n + ' 文件', pruneNone: '无需剪枝', noGain: '已是最小', skip: '跳过', curVol: '当前体积',
+      resDone: '压缩完成', lossless: '✓ 无损压缩', resSaved: '体积节省', direct: '直接上传', filesN: (n) => n + ' 个文件',
+      chainSave: (c) => c + ' 上约省', costPending: '正在查询三链费用…', gasLess: 'Gas',
+      signUpload: '连接钱包上传 →', downloadZip: '下载 zip', toTapeCode: '交给 TapeCode',
+      tcHint: (z) => '已下载 ' + z + ' 并打开 TapeCode：在它首页点「导入 zip 或文件…」选这个 zip 即可上传。',
+      artifacts: (n) => '上链文件 ' + n + ' 个', another: '换一个站点', dl: '下载',
+      adLocating: '正在定位站点…', adPacking: '正在压缩…', autoDetected: '自动识别', adStopBtn: '停止', adSwitch: '换一个 RPC',
+      adRead: (n, t, size, chain) => '已取 ' + n + ' / ' + t + ' 个文件 · ' + size + ' · ' + chain,
+      adGot: (n, t) => '已取 ' + n + ' / ' + t, adResume: '从断点重试', adContinue: '从断点继续',
+      adErr: {
+        invalid: ['地址格式无效', '需要 0x 开头的 40 位十六进制地址，或 xxx.tape 站点名。'],
+        notFound: ['未找到站点', '三条链的 SiteRegistry 中都没有这个站点。检查拼写，或改用容器地址。'],
+        rpc: ['RPC 超时', '节点没有响应。已读取的文件会保留，重试时从断点继续。'],
+        stopped: ['已停止', '已读取的文件会保留，可以从断点继续。'],
+        tooBig: ['站点超出上限', (s) => '链上站点共 ' + s + '，超过 64 MB 上限。'],
+        noIndex: ['无法压缩', '链上没有根目录 index.html。'],
+        pack: ['压缩失败', '链上文件已读取，但压缩没有完成'],
+      },
+      adNoGain: '这个站点已经很小，用 TapePack 重新上传省不了钱。', adTapeTitle: '这个站点已经用 TapePack 压缩过',
+      adTapeLine: (n, size, chain, name) => name + ' · ' + chain + ' · 链上 ' + n + ' 个文件 · ' + size,
+      adTapeHint: '更新时拖入新版本，上传时自动只传变化的部分。', adTapeGo: '去压缩新版本 →',
+      grp: { loader: '自解压入口：浏览器原生解压，无需外壳支持', page: '页面入口：几百字节，让这个页面可以直接打开', shared: '共享引导脚本：各页面入口共用', text: '文本档案：HTML / JS / CSS 合并后 gzip', stored: '存储档案：图片、字体、wasm 等原样保存' },
+    };
+    const en = {
+      homeAria: 'TapePack home', navAria: 'Main navigation', idxAria: 'Section index', langLabel: 'Language', footAria: 'Footer',
+      nav: ['Steps', 'Try it', 'How it works', 'FAQ'],
+      connect: 'Connect wallet', walletMenuAria: 'Wallet connected, open menu', disconnect: 'Disconnect', start: '▶ Compress now', seeSave: 'See your savings',
+      h1a: 'Smaller size, fewer files, ', h1b: 'lower fees.',
+      subA: 'On-chain upload fees depend on ', subB: 'data size', subC: ' and ', subD: 'file count', subE: ' — TapePack cuts both.',
+      bigA: 'Lower storage costs make it practical to upload ', bigB: 'large DeWEB apps', bigC: ' entirely on-chain.',
+      cassetteAria: 'Cassette illustration: single-page app, 96.0 KB original, 18.9 KB compressed', tapeLabel: 'spa.tpk — single-page app',
+      ledLabel: 'Average fee savings for DeWEB apps', ledAria: '50% to 80%', ledEx: 'Sample · single-page app: 96.0 KB → 18.9 KB, 6 files → 2, fees −80.2%',
+      secHow: 'Steps', howH2: 'Three steps to go on-chain.',
+      steps: [['Drop in your site', 'A folder or zip — it stays on your computer.'], ['Compress in one click', 'Lossless, with results in seconds.'], ['Connect wallet & upload', 'Just confirm in your wallet, or hand it to TapeCode.']],
+      orig: 'Original', packed: 'Compressed', txDone: '2 transactions · uploaded',
+      trust: ['Runs locally in your browser', 'Lossless compression', 'No changes to your site'],
+      secTry: 'Try it now', local: 'Files never leave your device', tryH2: 'Try your site.', entryAria: 'Entry',
+      tabUpload: 'Choose site files', tabAddr: 'Already on-chain',
+      dropTitle: 'Drop your site folder or zip here', dropSub: 'Compressed in your browser — see your savings right away.', chooseFiles: 'Choose files', trySample: 'Try a sample site',
+      addrTitle: 'Already on-chain? See how much TapePack can save you.', addrLabel: 'Site name or container address', addrPh: 'xxx.tape or 0x…', addrSubmit: 'See your savings →', loading: 'Reading on-chain files…',
+      resHead: 'Savings', resChain: 'BNB Chain · auto-detected', resH3: 'Re-upload with TapePack and save', fee: 'Fees', approx: 'About',
+      current: 'Current on-chain version', curSize: '96.0 KB · 6 files', withTp: 'With TapePack', newSize: '18.9 KB · 2 files',
+      deployOn: 'Connect wallet & re-upload →', deployOff: 'Connect wallet & re-upload →', deployNote: 'Estimate — actual transactions may vary',
+      secWorks: 'How it works', worksH2: 'Compress first, then upload.',
+      w1t: 'Your site', w1d: 'HTML, JS, CSS and images, dropped in as-is.',
+      w2v: 'Prune · Merge · gzip', w2t: 'Compressed in your browser', w2d: 'Unused files are dropped; the rest is bundled and compressed losslessly.',
+      archive: '.tpk archive', w3t: 'Only the archive goes on-chain', w3d: 'A ~3 KB loader page plus one compressed archive.',
+      w4t: 'Unpacked on open', w4d: 'The browser decompresses it natively — the page looks exactly the same.',
+      fA: 'Upload fee ≈ ', fB: 'data size', fC: ' × price per byte + ', fD: 'file count', fE: ' × fixed cost per file',
+      fNote: '≈216 gas per byte · ≈77,000 gas extra per file (per 24 KB chunk) · gas is the chain’s billing unit, converted to money at the current gas price and token price · L2s add an L1 data fee',
+      secFaq: 'FAQ',
+      faqs: [
+        ['Will compression break my site?', 'No. Compression is lossless and the output runs on unmodified TapeKit. Already-compressed wasm or video saves almost nothing.'],
+        ['Are my files sent to your servers?', 'No. Everything is compressed in your browser. TapePack itself is deployed entirely on DeWEB: every file lives on-chain, anyone can read it byte for byte by site name and check its SHA-256, and every update is a traceable on-chain transaction. There is no backend server, so there is nowhere for your files to go — no black box, fully transparent and auditable.'],
+        ['How are the savings calculated?', 'Fees have two parts: data size (≈216 gas per byte) and file count (≈77,000 gas fixed cost per file). TapePack shrinks the data and merges small files, cutting both. Gas is the chain’s billing unit, converted to money at the current gas price and token price; actual transactions may vary.'],
+        ['Does it work for sites already on-chain?', 'Yes. Enter the site address to read its on-chain files; after compression, only the parts that changed are re-uploaded.'],
+      ],
+      ctaA: 'Press ', ctaB: ',', ctaC: 'start saving.',
+      docs: 'Docs', bench: 'Benchmarks',
+      close: 'Close', connectTitle: 'Connect wallet', connectArrow: 'Connect →',
+      confirmA: 'Confirm the connection in ', confirmB: '…',
+      namePh: '[name].tape', walletWord: 'your wallet', walletN: (n) => '[Wallet ' + n + ']',
+      // —— Deploy ——
+      dpTitle: 'Deliver · on-chain', dpSideB: 'Only 2 wallet confirmations · resumable', dpStepsAria: 'Deploy steps',
+      dpSteps: ['Wallet', 'Chain & container', 'Plan', 'Upload', 'Done'],
+      detectedN: (n) => n + ' browser wallet' + (n > 1 ? 's' : '') + ' detected', detectedNone: 'No browser wallet detected',
+      wcSub: 'Scan with a mobile wallet (Binance, OKX…)', noWc: 'WalletConnect projectId (VITE_WC_PROJECT_ID) is not configured — use a browser extension wallet for now.',
+      pickWallet: 'Choose a wallet', noWalletHint: 'No wallet? Download the zip and deploy it with TapeCode instead.', keyNote: 'This site only requests signatures. It never sees or stores your private key.',
+      connectedAs: (a, n) => 'Connected · ' + a + ' · ' + n,
+      pickChainH2: 'Choose chain & container', chainAria: 'Chain', boxAria: 'Container', l2Note: 'L2 · incl. L1 data fee',
+      boxNotOpened: 'Not opened: the opening fee hasn’t been paid, so it can’t be written', boxLive: (d) => 'Public · paid until ' + d, boxOpened: 'Opened, not public (you can upload; visitors can’t open it yet)',
+      scanning: (c) => 'Scanning the circuits you hold on ' + c + '…', scanProg: (cpu, p) => 'Checking circuit IDs… (processor ' + cpu + ', ' + p + ')',
+      scanFail: (m) => 'Scan failed: ' + m + ' (add one by site name)', noBoxes: (c) => 'No circuit containers held by this wallet on ' + c + '.',
+      notHolderFixed: 'This wallet doesn’t hold the site’s container. Switch to the holder’s wallet to upload.', notHolder: (name, h) => name + ' is held by another wallet (' + h + ')',
+      rescan: 'Refresh', addByName: 'Add by site name', addBtn: 'Add',
+      diffNote: 'If the container already has a TapePack site, only the changed files are uploaded.', makePlan: 'Build the plan →',
+      recoverText: (a, addr) => a + ' from your last upload is still in temporary wallet ' + addr + '.', recoverBtn: 'Recover',
+      recovering: 'Returning the temporary wallet balance…', recovered: (a) => 'Returned ' + a, dust: 'Balance too small to cover the transfer fee — cleared', recoverFail: 'Recovery failed: ',
+      planHead: 'Plan', planBaseStart: 'Reading the archive already on-chain…', planBase: (p) => 'Reading the on-chain archive: ' + p, planDiff: 'Comparing with on-chain files…',
+      planFail: 'Couldn’t build the plan', replan: 'Try again',
+      planH2: (n, g) => n + ' write transactions, ' + g + ' gas', planSame: 'Already up to date on-chain — nothing to upload.',
+      colFile: 'File', colChunks: 'Chunks', colGas: 'Est. gas', colFee: 'Fee', total: 'Total',
+      opFallback: (p) => 'Set fallback ' + p, opRemove: (p) => 'Remove ' + p,
+      incNote: (c, r, d) => 'Incremental update: ' + c + ' site files changed' + (r ? ', ' + r + ' removed' : '') + ' — only delta volume d' + d + ' is uploaded.',
+      skippedN: (n) => n + ' files already match on-chain and are skipped.', rawCompare: (n, p) => 'Uploading as-is would take ' + n + ' transactions and ' + p + '% more gas.',
+      opNote: 'Your wallet also confirms 1–2 transactions: funding a temporary wallet and authorizing it to write for 24 hours; the rest is returned afterwards. Transactions go to the SiteRegistry contract.',
+      rmLeft: (n, list) => 'Also remove ' + n + ' leftover on-chain files (' + list + ')',
+      startSign: 'Start upload ▶', incDiff: 'diff',
+      sigHead: 'Upload progress', confirmedOf: 'files confirmed', sigRunning: 'Uploading', sigPaused: 'Paused', sigDone: 'Done', sigStopping: 'Stopping…',
+      sigPlan: '0 / 2', sigCount: (n) => n + ' / 2',
+      rowFund: (a) => 'Fund the temporary wallet' + (a ? ' ' + a : ''), rowAuth: 'Authorize it to write for 24 hours',
+      stSign: 'Confirm in your wallet…', stWrite: (i, n) => 'Writing · chunk ' + i + ' / ' + n, stDone: 'Confirmed', stSkip: 'Not needed (balance enough / still authorized)',
+      stRejected: 'Rejected in wallet', stFail: 'Failed', stMaybe: 'If needed',
+      rejected: 'The wallet rejected the signature', runFail: 'Upload interrupted: ', runKeep: 'Confirmed transactions stay on-chain and the temporary wallet balance was returned. Retrying compares with the chain first and uploads only what’s left.',
+      retryBtn: 'Re-check and retry', stopBtn: 'Stop (after the current one)', refunding: (a) => 'Returning ' + a + ' to your wallet…',
+      doneTitle: 'Your site is on-chain.', doneStopped: 'Stopped — some files are on-chain.', copy: 'Copy', copied: 'Site address copied', copiedGw: 'Gateway link copied', copyFail: 'Couldn’t copy — select the address manually',
+      spentLabel: 'Spent', savedLabel: 'Saved vs. as-is', txLabel: 'Transactions', txsN: (n) => n + ' ↗', refundedNote: (a) => a + ' returned',
+      share: 'Share', openTapeKit: 'Open in TapeKit',
+      verifyOk: '✓ Read-back check: uploaded files match', verifyBad: (l) => '✗ Read-back mismatch: ' + l,
+      nextTip: 'Next time, pick the same container — only the changes are uploaded, saving again.',
+      sumAria: 'This deployment', sumArtifacts: 'Output', sumChain: 'Chain', sumTarget: 'Target', sumFee: 'Fee', sumSig: 'Wallet confirmations',
+      backBtn: '← Back',
+      // —— Workbench ——
+      chooseDir: 'Choose folder', chooseZip: 'Choose zip', dropDrag: 'Let go to load the tape', reading: 'Reading files…',
+      dropNote: 'Processed locally, never uploaded · files over 8.4 MB are split automatically · 64 MB per site',
+      tooBig: (s) => 'Site is too large: ' + s + ' (limit 64 MB). The 5 largest files:',
+      viewerWarn: (size, n) => 'Compressed to ' + size + ' · ' + n + ' files — over the TapeKit preview viewer’s whole-site limit (32 MB / 2,000 files). The viewer can’t open it; the browser extension and gateways can.',
+      errNoIndex: 'No index.html at the root. Choose your build output folder (e.g. dist/), or a zip with index.html at its root.',
+      errPacked: 'This is already TapePack output (it contains .tpk files) — no need to compress again; upload it as-is.', errEmpty: 'No files were read.', errRead: 'Could not read the files', errPack: 'Compression failed',
+      anaTitle: 'Before compression',
+      anaSum: (n, size, multi, worker) => n + ' files · ' + size + ' · entry index.html · ' + (multi ? 'multi-page' : 'single page') + ' · ' + (worker ? 'uses Workers' : 'no Workers'),
+      anaEntry: 'entry', willPrune: 'will be pruned', keptTag: 'kept', keepIt: 'Keep',
+      moreFiles: (n) => '…plus ' + n + ' smaller files',
+      rawLine: (g) => 'Uploaded as-is · ' + g + ' gas',
+      anaHint: 'Files no page references (README, source maps…) stay off-chain. Tick “Keep” for any you need.',
+      packBtn: '▶ Compress', reselect: 'Choose again',
+      packingTitle: 'Compressing', stPrune: 'Prune', stCode: 'Minify code', stImage: 'Optimize images', stArchive: 'Build archive', stVerify: 'Verify',
+      pruneN: (n) => '−' + n + ' files', pruneNone: 'nothing to prune', noGain: 'already minimal', skip: 'skipped', curVol: 'Current size',
+      resDone: 'Done', lossless: '✓ Lossless', resSaved: 'Size saved', direct: 'Upload as-is', filesN: (n) => n + ' files',
+      chainSave: (c) => 'Saved on ' + c, costPending: 'Fetching fees on three chains…', gasLess: 'Gas',
+      signUpload: 'Connect wallet & upload →', downloadZip: 'Download zip', toTapeCode: 'Hand off to TapeCode',
+      tcHint: (z) => 'Downloaded ' + z + ' and opened TapeCode — click “Import zip or files…” on its home page and pick this zip.',
+      artifacts: (n) => n + ' on-chain files', another: 'Try another site', dl: 'Download',
+      adLocating: 'Locating the site…', adPacking: 'Compressing…', autoDetected: 'auto-detected', adStopBtn: 'Stop', adSwitch: 'Switch RPC',
+      adRead: (n, t, size, chain) => 'Fetched ' + n + ' / ' + t + ' files · ' + size + ' · ' + chain,
+      adGot: (n, t) => 'Fetched ' + n + ' / ' + t, adResume: 'Retry from checkpoint', adContinue: 'Resume from checkpoint',
+      adErr: {
+        invalid: ['Invalid address', 'Enter a 0x-prefixed 40-character hex address, or a site name like xxx.tape.'],
+        notFound: ['Site not found', 'None of the three chains’ SiteRegistry has this site. Check the spelling, or use the container address.'],
+        rpc: ['RPC timed out', 'The node didn’t respond. Files already fetched are kept; a retry resumes from there.'],
+        stopped: ['Stopped', 'Files already fetched are kept; you can resume from there.'],
+        tooBig: ['Site too large', (s) => 'The on-chain site is ' + s + ', over the 64 MB limit.'],
+        noIndex: ['Can’t compress', 'There is no index.html at the site root.'],
+        pack: ['Compression failed', 'The on-chain files were fetched, but compression didn’t finish'],
+      },
+      adNoGain: 'This site is already small — re-uploading with TapePack won’t save money.', adTapeTitle: 'This site is already compressed with TapePack',
+      adTapeLine: (n, size, chain, name) => name + ' · ' + chain + ' · ' + n + ' files on-chain · ' + size,
+      adTapeHint: 'To update, drop in the new version — only the changed parts are uploaded.', adTapeGo: 'Compress the new version →',
+      grp: { loader: 'Self-extracting entry: native browser decompression, no shell support needed', page: 'Page entry: a few hundred bytes so this page opens directly', shared: 'Shared loader script used by every page entry', text: 'Text archive: HTML / JS / CSS merged and gzipped', stored: 'Stored archive: images, fonts, wasm kept as-is' },
+    };
+    return { zh, en };
+  }
+  componentDidMount() {
+    guardWindowDrop();
+    this._dp.mount();
+    // ?e2e=1：自动用示例站点跑一遍压缩，结果写到 window.__tapepackE2E（自动化检查用）
+    if (new URLSearchParams(location.search).get('e2e')) this._wb.demo().then(() => this.state.wb.phase === 'analyzed' && this._wb.pack());
+    try { document.documentElement.lang = this.state.lang === 'en' ? 'en' : 'zh-CN'; } catch (err) {}
+    this._onScroll = () => {
+      if (this._raf) return;
+      this._raf = requestAnimationFrame(() => {
+        this._raf = 0;
+        this._frame();
+        let active = 'top';
+        for (const id of ['how', 'try', 'works', 'faq']) {
+          const el = document.getElementById(id);
+          if (el && el.getBoundingClientRect().top < 200) active = id;
+        }
+        const se = document.scrollingElement || document.documentElement;
+        const max = Math.max(1, se.scrollHeight - window.innerHeight);
+        const prog = Math.min(100, Math.round((se.scrollTop / max) * 100));
+        if (active !== this.state.active || prog !== this.state.prog) this.setState({ active, prog });
+      });
+    };
+    window.addEventListener('scroll', this._onScroll, { passive: true });
+    this._onScroll();
+    this._onResize = () => { this._m = null; this._onScroll(); };
+    window.addEventListener('resize', this._onResize);
+    this._mt = setTimeout(() => { this._m = null; this._onScroll(); }, 1500);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { this._m = null; this._onScroll(); });
+    this._reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    this._tween('cnt', 1600);
+  }
+  _tween(key, dur) {
+    this._tw = this._tw || {};
+    if (this._tw[key]) cancelAnimationFrame(this._tw[key]);
+    if (this._reduce) { this.setState({ [key]: 1 }); return; }
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      this.setState({ [key]: t });
+      this._tw[key] = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    this._tw[key] = requestAnimationFrame(step);
+  }
+  componentWillUnmount() {
+    window.removeEventListener('scroll', this._onScroll);
+    if (this._raf) cancelAnimationFrame(this._raf);
+    if (this._t) clearTimeout(this._t);
+    if (this._wt) clearTimeout(this._wt);
+    if (this._mt) clearTimeout(this._mt);
+    if (this._lt) clearTimeout(this._lt);
+    window.removeEventListener('resize', this._onResize);
+    Object.values(this._tw || {}).forEach((id) => id && cancelAnimationFrame(id));
+  }
+  // —— 章节索引：测量字母宽度与首屏字标位置 ——
+  _measure(idx, heroSpans, vw, vh) {
+    const titles = this._titleDefs.map((d) => {
+      let acc = 0;
+      const letters = Array.prototype.slice.call(idx.querySelectorAll('span[data-t="' + d.i + '"]')).map((sp) => {
+        const w = sp.offsetWidth, c = acc + w / 2;
+        acc += w;
+        return { sp, c };
+      });
+      return { letters, W: acc, sec: document.getElementById(d.id), a: idx.querySelector('a[data-hit="' + d.i + '"]') };
+    });
+    heroSpans.forEach((sp) => { sp.style.transform = ''; sp.style.color = ''; });
+    const fixed = Array.prototype.slice.call(idx.querySelectorAll('span[data-t="0"]'));
+    const h1 = document.getElementById('tpWord');
+    const hk = h1 ? 30 / parseFloat(window.getComputedStyle(h1).fontSize) : 0.25;
+    const sy = window.scrollY;
+    let acc = 0;
+    const hero = heroSpans.map((sp, j) => {
+      const r = sp.getBoundingClientRect();
+      const w = r.width * hk, c = acc + w / 2;
+      acc += w;
+      const col = (window.getComputedStyle(sp).color.match(/\d+/g) || [17, 17, 17]).slice(0, 3).map(Number);
+      return { sp, fx: fixed[j], cx: r.left + r.width / 2, cy: r.top + r.height / 2 + sy, c, col };
+    }).filter((h) => h.fx);
+    this._m = { vw, vh, titles, hero, heroW: acc, hk, heroA: idx.querySelector('a[data-hit="0"]') };
+  }
+  // —— 每帧：刻度尺 + 章节索引（只改已有元素的 transform / 颜色） ——
+  _frame() {
+    if (performance.now() - this._t0 < 1400) return;
+    const vw = window.innerWidth, vh = window.innerHeight, sy = window.scrollY;
+    const docH = document.documentElement.scrollHeight;
+    const rl = this._rl || (this._rl = document.querySelector('[data-ruler-root]'));
+    const idx = this._idx || (this._idx = document.querySelector('[data-idx-root]'));
+    const rulerOn = !!rl && window.getComputedStyle(rl).display !== 'none';
+    const idxOn = !!idx && window.getComputedStyle(idx).display !== 'none';
+    const RH = rulerOn ? rl.clientHeight : 0;
+    const heroSpans = Array.prototype.slice.call(document.querySelectorAll('#tpWord > span')).filter((sp) => sp.getClientRects().length > 0);
+    if (idxOn && (!this._m || this._m.vw !== vw || this._m.vh !== vh)) this._measure(idx, heroSpans, vw, vh);
+    const m = idxOn ? this._m : null;
+    const tops = m ? m.titles.map((T) => (T.sec ? T.sec.getBoundingClientRect().top : vh * 2)) : [];
+
+    if (rulerOn) {
+      // 支持滚动时间线的浏览器由 CSS 驱动（与滚动同帧，不抖）；这里的 transform 只作为兜底
+      const track = rl.querySelector('[data-r="track"]'), head = rl.querySelector('[data-r="head"]');
+      const max = Math.max(1, docH - vh);
+      track.style.height = docH + 'px';
+      if (this._rmax !== max) { rl.style.setProperty('--tp-max', max + 'px'); this._rmax = max; }
+      if (this._rrh !== RH) { rl.style.setProperty('--tp-rh', RH + 'px'); this._rrh = RH; }
+      track.style.transform = 'translate3d(0,' + (-sy - 57).toFixed(1) + 'px,0)';
+      head.style.transform = 'translate3d(0,' + ((sy / max) * RH).toFixed(1) + 'px,0)';
+    }
+    if (!m) {
+      if (this._heroMoved) {
+        heroSpans.forEach((sp) => { sp.style.transform = ''; sp.style.color = ''; sp.style.visibility = ''; });
+        this._heroMoved = false;
+      }
+      this._m = null;
+      return;
+    }
+
+    const clamp = (x) => Math.max(0, Math.min(1, x));
+    const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const mixA = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
+    const rgb = (c) => 'rgb(' + c.map((v) => Math.round(v)).join(',') + ')';
+    const INK = [17, 17, 17], BG = [239, 238, 234], OR = [240, 77, 18];
+    const FADE = mixA(BG, INK, 0.38), PASS = mixA(BG, INK, 0.6);
+    const FONT = 30, SL = 0.45, SV = 0.6, SS = 0.45, LS = 17;
+    const xR = vw - 72, y0 = 82, N = m.titles.length;
+    const big = (k) => y0 + k * LS + 22;
+    const small = (k) => y0 + k * LS + 8;
+
+    // 进度：首屏字标按滚动距离逐字飞出；各章节按竖排字母到达顶部的位置逐字归位
+    const nH = m.hero.length;
+    const hq = m.hero.map((h, j) => ease(clamp((sy - 20 - (nH - 1 - j) * 24) / 300)));
+    const A = [hq.reduce((a, b) => a + b, 0) / (nH || 1)];
+    const tq = m.titles.map((T, k) => {
+      const base = tops[k] + 160, yStart = big(k + 1) + 240;
+      const qs = T.letters.map((L) => ease(clamp((yStart - (base - L.c * SV)) / 120)));
+      A[k + 1] = qs.reduce((a, b) => a + b, 0) / (qs.length || 1);
+      return qs;
+    });
+    const sY = (k) => lerp(big(k), small(k), A[k + 1] || 0);
+    const sS = (k) => lerp(1, SS, A[k + 1] || 0);
+    const sC = (k) => mixA(OR, PASS, A[k + 1] || 0);
+
+    // 首屏字标：未起飞时显示页面里的原字；一起飞就换成固定层的同款字母（停在右上角时不随滚动抖动）
+    const s0 = sS(0), y0c = sY(0), c0 = sC(0);
+    let hx0 = 1e9, hx1 = -1e9;
+    m.hero.forEach((h, j) => {
+      const e = hq[j];
+      if (e <= 0) { h.sp.style.visibility = ''; h.fx.style.opacity = '0'; return; }
+      const tx = xR - (m.heroW - h.c) * s0;
+      const px = lerp(h.cx, tx, e), py = lerp(h.cy - sy, y0c, e), sc = lerp(1, m.hk * s0, e);
+      h.fx.style.transform = 'translate3d(' + px.toFixed(1) + 'px,' + py.toFixed(1) + 'px,0) translate(-50%,-50%) scale(' + sc.toFixed(4) + ')';
+      h.fx.style.color = rgb(mixA(h.col, c0, e));
+      h.fx.style.opacity = '1';
+      h.sp.style.visibility = 'hidden';
+      hx0 = Math.min(hx0, px); hx1 = Math.max(hx1, px);
+    });
+    this._heroMoved = true;
+    if (m.heroA) {
+      const on = A[0] > 0.9, hh = FONT * s0;
+      m.heroA.style.left = (on ? hx0 - hh / 2 : 0) + 'px';
+      m.heroA.style.top = (on ? y0c - hh / 2 : 0) + 'px';
+      m.heroA.style.width = (on ? hx1 - hx0 + hh : 0) + 'px';
+      m.heroA.style.height = (on ? hh : 0) + 'px';
+    }
+
+    // 各章节：右下待播 → 右缘竖排（随段落上移）→ 逐字归位到右上叠放
+    m.titles.forEach((T, k) => {
+      const top = tops[k], base = top + 160, slot = k + 1;
+      const s = sS(slot), ys = sY(slot), col = sC(slot);
+      const yl = vh - 34 - (N - 1 - k) * 18;
+      let x0 = 1e9, x1 = -1e9, y1 = 1e9, y2 = -1e9;
+      T.letters.forEach((L, j) => {
+        const t1 = ease(clamp((vh + 40 - top) / 200 - j * 0.04));
+        const q = tq[k][j];
+        const lx = xR - (T.W - L.c) * SL, vx = vw - 30, vy = base - L.c * SV, fx = xR - (T.W - L.c) * s;
+        const px = lerp(lerp(lx, vx, t1), fx, q), py = lerp(lerp(yl, vy, t1), ys, q);
+        const rot = lerp(lerp(0, -90, t1), 0, q), sc = lerp(lerp(SL, SV, t1), s, q);
+        L.sp.style.transform = 'translate3d(' + px.toFixed(1) + 'px,' + py.toFixed(1) + 'px,0) translate(-50%,-50%) rotate(' + rot.toFixed(1) + 'deg) scale(' + sc.toFixed(3) + ')';
+        L.sp.style.color = rgb(mixA(FADE, col, q));
+        L.sp.style.opacity = '1';
+        const half = (FONT * sc) / 2;
+        x0 = Math.min(x0, px - half); x1 = Math.max(x1, px + half); y1 = Math.min(y1, py - half); y2 = Math.max(y2, py + half);
+      });
+      if (T.a) { T.a.style.left = x0 + 'px'; T.a.style.top = y1 + 'px'; T.a.style.width = (x1 - x0) + 'px'; T.a.style.height = (y2 - y1) + 'px'; }
+    });
+  }
+  renderVals() {
+    const s = this.state;
+    const x = this._D[s.lang] || this._D.zh;
+    const INK = '#111111', BG = '#EFEEEA', OR = '#F04D12';
+    const ease = (t) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
+
+    const setLang = (code) => () => {
+      if (code === s.lang) return;
+      this.setState({ lang: code });
+      try { window.localStorage.setItem('tp-lang', code); } catch (err) {}
+      try { document.documentElement.lang = code === 'en' ? 'en' : 'zh-CN'; } catch (err) {}
+      if (this._lt) clearTimeout(this._lt);
+      this._lt = setTimeout(() => { if (this._onScroll) this._onScroll(); }, 60);
+    };
+    const langs = [{ code: 'zh', label: '中' }, { code: 'en', label: 'EN' }]
+      .map((g) => { const on = g.code === s.lang; return { ...g, on, pick: setLang(g.code), bg: on ? INK : 'transparent', fg: on ? BG : INK }; });
+
+    const navItems = ['how', 'try', 'works', 'faq']
+      .map((id, i) => { const on = id === s.active; return { id, label: x.nav[i], href: '#' + id, bg: on ? INK : 'transparent', fg: on ? BG : INK }; });
+
+    const howSteps = ['drop', 'pack', 'sign'].map((kind, i) => ({
+      no: '0' + (i + 1), title: x.steps[i][0], desc: x.steps[i][1],
+      isDrop: kind === 'drop', isPack: kind === 'pack', isSign: kind === 'sign',
+    }));
+
+    const setTab = (tab) => () => this.setState({ tab });
+    const tryTabs = [{ id: 'upload', label: x.tabUpload }, { id: 'addr', label: x.tabAddr }]
+      .map((t) => { const on = t.id === s.tab; return { ...t, on, pick: setTab(t.id), bg: on ? INK : 'transparent', fg: on ? BG : INK }; });
+
+    const faqs = x.faqs.map((f, i) => {
+      const open = s.faq === i;
+      return { q: f[0], a: f[1], open, sign: open ? '−' : '+', signBg: open ? OR : 'transparent', toggle: () => this.setState({ faq: open ? -1 : i }) };
+    });
+
+    const dp = this._dp;
+    const wl = s.walletList || [];
+    const walletName = s.wal?.name || (s.walletIdx === -2 ? 'WalletConnect' : wl[s.walletIdx]?.name) || x.walletWord;
+    const chainShort = { bnb: 'BNB', xlayer: 'X Layer', base: 'Base' }[s.dp.chain];
+    // 部署的项目：压缩工作台的结果，或「已在链上的站点」读回并压缩的结果（容器已定）
+    const wbProject = () => s.wb.res && { name: s.wb.name, outputs: s.wb.res.outputs, prepared: s.wb.res.prepared, report: s.wb.res.report, rawFiles: s.wb.files };
+    const adProject = () => {
+      const t = this._ad.target();
+      return t && { name: t.name, outputs: t.res.outputs, prepared: t.res.prepared, report: t.res.report, rawFiles: t.res.files, fixed: { chainKey: t.chainKey, container: t.container, name: t.name, byName: t.byName } };
+    };
+    const isAddr = s.tab === 'addr';
+    const wb = this._wb;
+    return {
+      ...wbVals(this, x, wb),
+      ...adVals(this, x),
+      wbDragOver: wb.dragOver, wbDragLeave: wb.dragLeave, wbDrop: wb.drop, wbPickDir: wb.pickDir, wbPickZip: wb.pickZip,
+      wbDemo: wb.demo, wbPack: wb.pack, wbReset: wb.reset, wbDownload: wb.download, wbToTapeCode: wb.toTapeCode, wbToggleArt: wb.toggleArt,
+      x, langs, navItems, howSteps, tryTabs, faqs,
+      trust: x.trust,
+      heroLetters: 'TAPEPACK'.split('').map((c) => ({ c })),
+      idxTitles: this._titleDefs.map((d) => ({ ...d, href: '#' + d.id, letters: d.label.split('').map((c) => ({ c })) })),
+      ticks: this._ticks,
+      odo: String(Math.max(0, Math.min(100, s.prog))).padStart(3, '0').split('').map((d) => ({ y: -Number(d) + 'em' })),
+      rulerMove: this._rulerMove, rulerLeave: this._rulerLeave, rulerDown: this._rulerDown, rulerUp: this._rulerUp,
+      isUpload: s.tab === 'upload', isAddr,
+      showResult: isAddr && s.ad.phase === 'done',
+      addr: s.addr,
+      addrShown: s.addr.trim() || x.namePh,
+      onAddr: (e) => this.setState({ addr: e.target.value }),
+      goUpload: setTab('upload'),
+      goAddr: setTab('addr'),
+      check: this._ad.start,
+      adStop: this._ad.stop, adResume: this._ad.resume, adSwitchRpc: this._ad.switchRpc,
+      ...dpVals(this, x, dp),
+      walletOff: s.wallet !== 'on',
+      walletOn: s.wallet === 'on',
+      walletOpen: s.walletOpen,
+      walletMenu: s.walletMenu,
+      walletName,
+      walletAddr: s.wal ? s.wal.account.slice(0, 6) + '…' + s.wal.account.slice(-4) : '',
+      walletChain: chainShort,
+      walletChainFull: dp.chainName(),
+      walletDetected: wl.length ? x.detectedN(wl.length) : x.detectedNone,
+      walletErrText: s.walletErr === 'nowc' ? x.noWc : s.walletErr,
+      isConnecting: s.wallet === 'connecting',
+      notConnecting: s.wallet !== 'connecting',
+      wallets: wl.map((w, i) => ({ name: w.name, ini: w.name.slice(0, 2), icon: w.icon, hasIcon: !!w.icon, noIcon: !w.icon, pick: () => dp.connect(i) })),
+      connectWC: dp.connectWC,
+      openWallet: () => this.setState({ walletOpen: true, walletMenu: false, walletErr: '' }),
+      closeWallet: () => this.setState({ walletOpen: false, wallet: s.wallet === 'connecting' ? null : s.wallet }),
+      toggleWalletMenu: () => this.setState({ walletMenu: !s.walletMenu }),
+      disconnect: dp.disconnect,
+      deployLabel: s.wallet === 'on' ? x.deployOn : x.deployOff,
+      deploy: () => { const p = adProject(); if (p) dp.open(p); },
+      wbDeploy: () => { const p = wbProject(); if (p) dp.open(p); },
+      deployNote: x.deployNote,
+      dpClose: dp.close, dpRescan: () => dp.scan(true), dpCanRescan: !s.dp.fixed && !!s.wal && !s.dp.scanning, dpNotFixed: !s.dp.fixed,
+      dpAddBox: dp.addBox, dpSetManual: dp.setManual, dpToPlan: () => dp.goStep(2), dpReplan: () => dp.goStep(2),
+      dpToggleRm: dp.toggleRm, dpStart: dp.start, dpStop: dp.stop, dpRetry: dp.retry, dpRecoverGo: dp.recover,
+      dpCopy: dp.copy, dpShare: dp.share,
+      ledA: Math.round(50 * ease(s.cnt)),
+      ledB: Math.round(80 * ease(s.cnt)),
+      resPct: s.ad.res ? (Math.max(0, s.ad.res.report.gasEstimate.savedPct) * ease(s.res)).toFixed(1) : '0.0',
+      progScale: (s.prog / 100).toFixed(3),
+    };
+  }
+}
+
+mount(Component);

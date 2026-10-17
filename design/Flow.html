@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>三步流程</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function () {
+  var hide = document.createElement('style');
+  hide.textContent = 'x-dc{display:none!important}';
+  document.head.appendChild(hide);
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  window.DCLogic = class DCLogic {
+    constructor(props) { this.props = props || {}; this.state = {}; }
+    setState(p) {
+      var patch = typeof p === 'function' ? p(this.state, this.props) : p;
+      this.state = Object.assign({}, this.state, patch);
+      if (this.__schedule) this.__schedule();
+    }
+    forceUpdate() { if (this.__schedule) this.__schedule(); }
+    renderVals() { return {}; }
+  };
+
+  var WHOLE = /^\s*\{\{([^}]+)\}\}\s*$/;
+  var ANY = /\{\{([^}]+)\}\}/g;
+  function lit(p) {
+    if (p === 'true') return { v: true };
+    if (p === 'false') return { v: false };
+    if (p === 'null') return { v: null };
+    if (/^-?\d+(\.\d+)?$/.test(p)) return { v: parseFloat(p) };
+    if (/^(['"]).*\1$/.test(p)) return { v: p.slice(1, -1) };
+    return null;
+  }
+  function resolve(p, sc) {
+    p = String(p).trim().replace(/^\{\{|\}\}$/g, '').trim();
+    var l = lit(p);
+    if (l) return l.v;
+    var parts = p.split('.'), cur = sc;
+    for (var i = 0; i < parts.length; i++) { if (cur == null) return undefined; cur = cur[parts[i]]; }
+    return cur;
+  }
+  function interp(s, sc) {
+    return s.replace(ANY, function (_, p) { var v = resolve(p, sc); return v == null ? '' : String(v); });
+  }
+
+  function kids(node, sc, out) { for (var c = node.firstChild; c; c = c.nextSibling) build(c, sc, out); }
+  function build(node, sc, out) {
+    if (node.nodeType === 3) {
+      var t = node.data;
+      out.push(document.createTextNode(t.indexOf('{{') >= 0 ? interp(t, sc) : t));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.localName;
+    if (tag === 'helmet') return;
+    if (tag === 'sc-for') {
+      var list = resolve(node.getAttribute('list') || '', sc) || [];
+      var as = node.getAttribute('as') || 'item';
+      list.forEach(function (item, i) { var s2 = Object.assign({}, sc); s2[as] = item; s2.$index = i; kids(node, s2, out); });
+      return;
+    }
+    if (tag === 'sc-if') { if (resolve(node.getAttribute('value') || '', sc)) kids(node, sc, out); return; }
+    var el = node.namespaceURI === SVG ? document.createElementNS(SVG, tag) : document.createElement(tag);
+    el.__h = {};
+    el.__a = {};
+    var setA = function (k, v) { el.__a[k] = v; el.setAttribute(k, v); };
+    for (var i = 0; i < node.attributes.length; i++) {
+      var a = node.attributes[i], n = a.name, val = a.value;
+      if (/^hint-/.test(n)) continue;
+      var m = WHOLE.exec(val);
+      if (n === 'key') { el.__key = m ? String(resolve(m[1], sc)) : val; continue; }
+      if (m) {
+        var raw = resolve(m[1], sc);
+        if (n === 'ref') { if (typeof raw === 'function') el.__ref = raw; continue; }
+        if (/^on/.test(n)) {
+          if (typeof raw === 'function') {
+            var ev = n.slice(2).toLowerCase();
+            if (ev === 'change' && (tag === 'input' || tag === 'textarea')) ev = 'input';
+            el.__h[ev] = raw;
+          }
+          continue;
+        }
+        var aria = /^aria-/.test(n);
+        if (raw == null || (raw === false && !aria)) continue;
+        if (n === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) el.__value = String(raw);
+        setA(n, raw === true && !aria ? '' : String(raw));
+      } else {
+        setA(n, val.indexOf('{{') >= 0 ? interp(val, sc) : val);
+      }
+    }
+    var cs = [];
+    kids(node, sc, cs);
+    cs.forEach(function (c) { el.appendChild(c); });
+    out.push(el);
+  }
+
+  function bind(el) {
+    if (!el.__h) return;
+    el.__b = el.__b || {};
+    Object.keys(el.__h).forEach(function (ev) {
+      if (el.__b[ev]) return;
+      el.__b[ev] = true;
+      el.addEventListener(ev, function (e) { var f = el.__h && el.__h[ev]; if (f) f(e); });
+    });
+  }
+  var pendingRefs = [];
+  function bindTree(n) {
+    if (n.nodeType !== 1) return;
+    bind(n);
+    if (n.__value !== undefined) n.value = n.__value;
+    if (n.__ref) pendingRefs.push([n.__ref, n]);
+    for (var c = n.firstChild; c; c = c.nextSibling) bindTree(c);
+  }
+  function same(a, b) {
+    return a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.namespaceURI === b.namespaceURI && a.localName === b.localName && a.__key === b.__key));
+  }
+  function morphKids(parent, nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var nw = nodes[i], old = parent.childNodes[i];
+      if (!old) { parent.appendChild(nw); bindTree(nw); }
+      else if (same(old, nw)) morphNode(old, nw);
+      else { parent.replaceChild(nw, old); bindTree(nw); }
+    }
+    while (parent.childNodes.length > nodes.length) parent.removeChild(parent.lastChild);
+  }
+  function morphNode(old, nw) {
+    if (old.nodeType === 3) { if (old.data !== nw.data) old.data = nw.data; return; }
+    // 与上一次模板产出的属性比较（同 React 比较 props），脚本直接改过的样式不会被冲掉
+    var oa = old.__a || {}, na = nw.__a || {}, k;
+    for (k in oa) if (!(k in na)) old.removeAttribute(k);
+    for (k in na) if (oa[k] !== na[k]) old.setAttribute(k, na[k]);
+    old.__a = na;
+    old.__h = nw.__h;
+    bind(old);
+    if (nw.__ref && old.__ref !== nw.__ref) { old.__ref = nw.__ref; pendingRefs.push([nw.__ref, old]); }
+    if (nw.__value !== undefined && old.value !== nw.__value) old.value = nw.__value;
+    morphKids(old, Array.prototype.slice.call(nw.childNodes));
+  }
+
+  function boot() {
+    var xdc = document.querySelector('x-dc');
+    var script = document.querySelector('script[data-dc-script]');
+    if (!xdc || !script) return;
+    var helmet = xdc.querySelector('helmet');
+    if (helmet) { Array.prototype.slice.call(helmet.children).forEach(function (c) { document.head.appendChild(c); }); helmet.remove(); }
+    var Comp = new Function('DCLogic', script.textContent + '\n;return Component;')(window.DCLogic);
+    var inst = new Comp({});
+    var mount = document.createElement('div');
+    mount.id = 'dc-mount';
+    xdc.parentNode.insertBefore(mount, xdc);
+    var pending = false;
+    function render() {
+      var out = []; kids(xdc, inst.renderVals() || {}, out); morphKids(mount, out);
+      var refs = pendingRefs; pendingRefs = [];
+      refs.forEach(function (r) { r[0](r[1]); });
+    }
+    inst.__schedule = function () { if (pending) return; pending = true; Promise.resolve().then(function () { pending = false; render(); }); };
+    render();
+    if (inst.componentDidMount) inst.componentDidMount();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap">
+<style>
+body{margin:0;background:#EFEEEA}
+a{color:#111111}a:hover{color:#F04D12}
+.fl{--mono:'IBM Plex Mono','Noto Sans SC',ui-monospace,monospace;--disp:'Archivo','Noto Sans SC',sans-serif;font-family:var(--disp)}
+.fl *{box-sizing:border-box}
+.fl button{font:inherit;color:inherit;cursor:pointer}
+@keyframes fl-spin{to{transform:rotate(360deg)}}
+.fl-spin-slow{animation:fl-spin 4s linear infinite;transform-box:fill-box;transform-origin:center}
+.fl-spin-fast{animation:fl-spin 1.6s linear infinite;transform-box:fill-box;transform-origin:center}
+@media (prefers-reduced-motion:reduce){.fl *{animation:none !important}}
+</style>
+</helmet>
+<div class="fl" style="width: 1440px; height: 1000px; background: #EFEEEA; color: #111111; padding: 56px 64px; display: flex; flex-direction: column; gap: 36px">
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 14px; border-bottom: 1.5px solid #111111">
+    <h1 style="margin: 0; font-size: 40px; font-weight: 900">三步，上传到链上。</h1>
+    <span style="font-family: var(--mono); font-size: 12px; letter-spacing: .08em; color: #5F5E5A">工作台流程 · 示例：单页应用</span>
+  </div>
+
+  <div style="flex: 1; display: grid; grid-template-columns: 1fr 48px 1fr 48px 1fr; align-items: stretch">
+
+    <section aria-label="第一步 拖入站点" style="display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; align-items: baseline; gap: 14px"><span style="font-stretch: 125%; font-weight: 900; font-size: 56px; line-height: .9; color: #F04D12; -webkit-text-stroke: 1px #111111">01</span><b style="font-size: 24px">拖入站点</b></div>
+      <div style="flex: 1; border: 1.5px solid #111111; background: #F7F6F3; padding: 24px; display: flex; flex-direction: column; gap: 18px">
+        <div style="flex: 1; border: 2.5px dashed #F04D12; background: #EFEEEA; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 20px">
+          <svg width="96" height="62" viewBox="0 0 96 62" aria-hidden="true"><rect x="1.5" y="1.5" width="93" height="59" rx="6" fill="none" stroke="#111111" style="stroke-width: 2"></rect><rect x="8" y="8" width="80" height="9" fill="#F04D12"></rect><g class="fl-spin-slow"><circle cx="32" cy="36" r="9" fill="none" stroke="#111111" style="stroke-width: 2"></circle><rect x="31" y="27" width="2" height="5" fill="#111111"></rect></g><g class="fl-spin-fast"><circle cx="64" cy="36" r="9" fill="none" stroke="#111111" style="stroke-width: 2"></circle><rect x="63" y="27" width="2" height="5" fill="#111111"></rect></g></svg>
+          <p style="margin: 0; font-size: 20px; font-weight: 900">松手，开始分析</p>
+          <p style="margin: 0; font-family: var(--mono); font-size: 13px; color: #5F5E5A">文件夹或 zip</p>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; background: #E6E5E0; font-family: var(--mono); font-size: 13px"><span>dist/</span><span style="color: #5F5E5A">6 个文件 · 96.0 KB</span></div>
+        <button type="button" style="min-height: 56px; border: 1.5px solid #111111; border-radius: 2px; background: #F04D12; color: #111111; font-family: var(--mono); font-size: 14px; font-weight: 600; letter-spacing: .1em">▶ 压缩</button>
+      </div>
+    </section>
+
+    <div aria-hidden="true" style="display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 24px; color: #F04D12">→</div>
+
+    <section aria-label="第二步 看结果" style="display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; align-items: baseline; gap: 14px"><span style="font-stretch: 125%; font-weight: 900; font-size: 56px; line-height: .9; color: #F04D12; -webkit-text-stroke: 1px #111111">02</span><b style="font-size: 24px">看能省多少</b></div>
+      <div style="flex: 1; border: 1.5px solid #111111; background: #111111; color: #EFEEEA; padding: 28px 24px; display: flex; flex-direction: column; gap: 20px">
+        <div>
+          <div style="font-family: var(--mono); font-size: 12px; letter-spacing: .1em; color: #B3B2AC">体积节省</div>
+          <div style="font-stretch: 125%; font-weight: 900; font-size: 112px; line-height: .9; letter-spacing: -.04em; color: #F04D12">80<span style="font-size: .45em">%</span></div>
+          <div style="font-family: var(--mono); font-size: 14px; margin-top: 10px">96.0 KB → 18.9 KB</div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 12px">
+          <div><div style="display: flex; justify-content: space-between; font-family: var(--mono); font-size: 12px; color: #B3B2AC"><span>直接上传</span><span>96.0 KB · 6 个文件</span></div><div style="height: 18px; margin-top: 6px; background: #3A3A38"></div></div>
+          <div><div style="display: flex; justify-content: space-between; font-family: var(--mono); font-size: 12px"><span>用 TapePack</span><span style="color: #F04D12; font-weight: 600">18.9 KB · 2 个文件</span></div><div style="height: 18px; margin-top: 6px; background: #262624"><div style="width: 19.8%; height: 18px; background: #F04D12"></div></div></div>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: baseline; padding-top: 16px; border-top: 1px solid #3A3A38">
+          <span style="font-family: var(--mono); font-size: 12px; color: #B3B2AC">BNB Chain 上约省</span>
+          <span style="font-stretch: 110%; font-weight: 900; font-size: 36px">$[X.XX]</span>
+        </div>
+        <div style="font-family: var(--mono); font-size: 12px; color: #B3B2AC">✓ 无损压缩</div>
+        <div style="margin-top: auto; display: flex; gap: 8px">
+          <button type="button" style="flex: 2; min-height: 54px; border: 0; border-radius: 2px; background: #F04D12; color: #111111; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .08em">签名上传 →</button>
+          <button type="button" style="flex: 1; min-height: 54px; border: 1px solid #5F5E5A; border-radius: 2px; background: transparent; color: #EFEEEA; font-family: var(--mono); font-size: 12px">下载 zip</button>
+        </div>
+      </div>
+    </section>
+
+    <div aria-hidden="true" style="display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 24px; color: #F04D12">→</div>
+
+    <section aria-label="第三步 签名上传" style="display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; align-items: baseline; gap: 14px"><span style="font-stretch: 125%; font-weight: 900; font-size: 56px; line-height: .9; color: #F04D12; -webkit-text-stroke: 1px #111111">03</span><b style="font-size: 24px">签名上传</b></div>
+      <div style="flex: 1; border: 1.5px solid #111111; background: #F7F6F3; padding: 24px; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1.5px solid #111111; background: #EFEEEA">
+          <span style="width: 28px; height: 28px; border: 1.5px solid #111111; border-radius: 6px"></span>
+          <span style="flex: 1; font-size: 15px; font-weight: 700">[钱包 1]</span>
+          <span style="display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #F04D12"></span>已连接</span>
+        </div>
+        <div style="font-family: var(--mono); font-size: 13px">
+          <div style="display: flex; justify-content: space-between; padding: 14px 2px; border-top: 1.5px solid #111111; border-bottom: 1px solid rgba(17,17,17,.14)"><span>01 · index.html</span><span style="color: #F04D12; font-weight: 600">✓ 已确认</span></div>
+          <div style="display: flex; justify-content: space-between; padding: 14px 2px; border-bottom: 1px solid rgba(17,17,17,.14)"><span>02 · g0.tpk</span><span style="color: #F04D12; font-weight: 600">✓ 已确认</span></div>
+        </div>
+        <div style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #F04D12; border: 1.5px solid #111111; padding: 24px; text-align: center">
+          <span style="font-size: 36px; font-weight: 900">站点已上传到链上</span>
+          <code style="font-family: var(--mono); font-size: 16px; font-weight: 600">tape://[名字].tape</code>
+        </div>
+        <button type="button" style="min-height: 54px; border: 1.5px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 13px; letter-spacing: .08em">复制链接</button>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

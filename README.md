@@ -30,7 +30,7 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 
 ## 网页版：压缩 + 直接上链
 
-`packages/web`（纯静态，浏览器内完成）：拖入站点 zip → 压缩 → 「上传到链上」：选链、连接钱包（扩展 / WalletConnect 扫码）、自动列出你的电路容器、只传变化的文件。上链采用与 TapeCode 相同的操作员模式，主钱包只需确认两笔。详见 [docs/UPLOAD.md](docs/UPLOAD.md)。
+`packages/web`（纯静态，浏览器内完成；界面按 `design/` 设计稿实现）：拖入站点文件夹 / zip → 压缩前分析（剪枝可勾选保留）→ 分阶段压缩 → 能省多少（三链费用）→「连接钱包上传」：连接钱包（扩展 / WalletConnect 扫码）、选链与容器、交易计划、上传、完成，只传变化的文件。也可输入已在链上的站点名 / 容器地址，读回链上文件估算节省并重新上传。上链采用与 TapeCode 相同的操作员模式，主钱包只需确认两笔。详见 [docs/UPLOAD.md](docs/UPLOAD.md)。
 
 ## MCP（面向 TapeCode 等 AI 构建器）
 

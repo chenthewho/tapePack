@@ -6,7 +6,7 @@
 import * as esbuild from 'esbuild-wasm';
 import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
 import { unzipSync, zipSync, strToU8 } from 'fflate';
-import { encodeTpk } from '@tapepack/core/src/tpk.mjs';
+import { encodeTpk, extractAll } from '@tapepack/core/src/tpk.mjs';
 import { renderEntries, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from '@tapepack/core/src/assemble.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
@@ -37,6 +37,45 @@ export function readZip(buf) {
     out.push({ path: clean, bytes: b });
   }
   return normalizeRoot(out);
+}
+
+const skipPath = (p) => !p || p.startsWith('__MACOSX') || p.split('/').some((seg) => seg.startsWith('.') || seg === 'node_modules');
+
+/** 选择的文件夹（<input webkitdirectory> 的 FileList）→ 文件集；与 zip 同样跳过点开头 / node_modules、下钻统一顶层目录 */
+export async function readFileList(list) {
+  const out = [];
+  for (const f of list) {
+    const rel = String(f.webkitRelativePath || f.name).replace(/^\/+/, '');
+    if (skipPath(rel)) continue;
+    out.push({ path: rel, bytes: new Uint8Array(await f.arrayBuffer()) });
+  }
+  return normalizeRoot(out);
+}
+
+/**
+ * 拖入的内容 → { name, files }：单个 zip 按 zip 解；文件夹逐级读取目录项。
+ * @param {DataTransfer} dt
+ */
+export async function readDropped(dt) {
+  const entries = [...(dt.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
+  const zips = [...(dt.files || [])].filter((f) => /\.zip$/i.test(f.name));
+  if (zips.length === 1 && (entries.length <= 1)) return { name: zips[0].name.replace(/\.zip$/i, ''), files: readZip(await zips[0].arrayBuffer()) };
+  const out = [];
+  const fileOf = (e) => new Promise((res, rej) => e.file(res, rej));
+  const readAll = (dir) => new Promise((res, rej) => {
+    const r = dir.createReader(), acc = [];
+    const next = () => r.readEntries((batch) => { if (!batch.length) res(acc); else { acc.push(...batch); next(); } }, rej);
+    next();
+  });
+  const walk = async (e, prefix) => {
+    const p = prefix + e.name;
+    if (skipPath(p)) return;
+    if (e.isFile) out.push({ path: p, bytes: new Uint8Array(await (await fileOf(e)).arrayBuffer()) });
+    else if (e.isDirectory) for (const c of await readAll(e)) await walk(c, p + '/');
+  };
+  for (const e of entries) await walk(e, '');
+  const name = entries.length === 1 && entries[0].isDirectory ? entries[0].name : 'site';
+  return { name, files: normalizeRoot(out) };
 }
 
 /** 若没有根级 index.html 且所有文件共享同一个顶层目录，则下钻该目录 */
@@ -83,22 +122,30 @@ async function vfsBundle(entryPath, filesMap) {
 
 /**
  * 浏览器端打包。files: [{path, bytes}]，返回与 CLI pack 相同结构的产物与报告。
+ * @param {{ preset?, single?, prune?, keep?: string[], onProgress?: (p: { stage: 'prune'|'code'|'image'|'archive'|'verify', status: 'run'|'done'|'skip', pct?: number, bytes?: number, detail?: object }) => void }} [opts]
+ *   keep：剪枝会剔除、但用户选择保留的路径；onProgress：工作台「压缩中」各阶段进度
  */
-export async function packWeb(files, { preset = 'balanced', single = false, prune = true } = {}) {
+export async function packWeb(files, { preset = 'balanced', single = false, prune = true, keep = [], onProgress = () => {} } = {}) {
   if (!files.some((f) => /^index\.html?$/i.test(f.path))) throw new Error('站点缺少根 index.html');
+  const rawFiles = files;
   const before = files.reduce((s, f) => s + f.bytes.length, 0);
   const nInput = files.length;
+  const total = (list) => list.reduce((s, f) => s + f.bytes.length, 0);
   const es = await esb();
 
-  // —— 引用图剪枝：README、孤儿资源、源码目录等不上链（默认开）——
+  // —— 引用图剪枝：README、孤儿资源、源码目录等不上链（默认开；keep 里的路径照样保留）——
+  onProgress({ stage: 'prune', status: 'run', bytes: before });
   let pruned = [];
   if (prune) {
     const r = pruneUnreferenced(files);
     if (r.kept.some((f) => /^index\.html?$/i.test(f.path))) {
-      files = r.kept;
-      pruned = r.dropped;
+      const keepSet = new Set(keep);
+      files = [...r.kept, ...files.filter((f) => keepSet.has(f.path) && !r.kept.includes(f))];
+      pruned = r.dropped.filter((d) => !keepSet.has(d.path));
     }
   }
+  onProgress({ stage: 'prune', status: 'done', bytes: total(files), detail: { removed: pruned.length, bytes: pruned.reduce((s, d) => s + d.bytes, 0) } });
+  onProgress({ stage: 'code', status: 'run' });
 
   const map = new Map(files.map((f) => [f.path, f.bytes]));
   const stages = [];
@@ -113,7 +160,8 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     while ((m = entryRe.exec(dec.decode(map.get(h))))) {
       if (/^(data:|blob:|https?:)/i.test(m[1])) continue;
       const p = new URL(m[1], 'https://t.invalid/' + dir).pathname.replace(/^\/+/, '');
-      if (map.has(p)) entries.add(p);
+      // 只打包还没打包过的源码入口（含相对路径的静态 import）；Vite 等构建产物不二次打包（保持懒加载语义，与 CLI 一致）
+      if (map.has(p) && /(?:\bimport\s*[\w{*\s,]*\bfrom\s*|\bimport\s*)["']\.{1,2}\//.test(dec.decode(map.get(p)))) entries.add(p);
     }
   }
   let jsIn = 0, jsOut = 0;
@@ -150,17 +198,31 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     } catch { /* 保真优先：压不动的保持原样 */ }
   }
 
-  // 3) 大文件分片 + 分组多卷 → loader
   const optimized = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
+  const codeSaved = total(files) - total(optimized);
+  onProgress({ stage: 'code', status: 'done', bytes: total(optimized), detail: { saved: codeSaved, js: jsIn - jsOut } });
+  // 浏览器端没有图片编码器（sharp 只在 CLI / MCP）：图片原样保留
+  onProgress({ stage: 'image', status: 'skip' });
+
+  // 3) 大文件分片 + 分组多卷 → loader
+  onProgress({ stage: 'archive', status: 'run', pct: 5 });
   const { files: splitFiles, splits } = splitBigFiles(optimized);
   // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
   const boot = await es.transform(renderBootJs(loaderTemplate, optimized), { minify: true, target: 'es2020' });
   splitFiles.unshift({ path: BOOT_PATH, bytes: enc.encode(boot.code) });
+  onProgress({ stage: 'archive', status: 'run', pct: 30 });
   // 组装所需的中间结果留给增量更新复用（选好容器后按链上现有档案重新组装，见 assembleIncremental）
   const prepared = { optimized, splitFiles, single };
   const { deliverables, groups } = await assembleSite(prepared);
   const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
-  const naive = estimateGasForFiles(files.map((f) => ({ path: f.path, bytes: f.bytes })));
+  onProgress({ stage: 'archive', status: 'done', pct: 100, bytes: after });
+
+  // 4) 校验：把档案解回来，逐个比对文件（站点文件 + loader 渲染段）
+  onProgress({ stage: 'verify', status: 'run' });
+  await verifyArchive(deliverables, splitFiles, single);
+  onProgress({ stage: 'verify', status: 'done' });
+  // 原样上链的费用按原始输入算（剪枝前）
+  const naive = estimateGasForFiles(rawFiles.map((f) => ({ path: f.path, bytes: f.bytes })));
   const packed = estimateGasForFiles(deliverables.map((o) => ({ path: o.path, bytes: o.bytes })));
 
   const report = {
@@ -177,6 +239,21 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     gasEstimate: { naive: naive.gasTotal, packed: packed.gasTotal, savedPct: Math.round((1 - Number(packed.gasTotal) / Number(naive.gasTotal)) * 1000) / 10 },
   };
   return { outputs: deliverables, report, groups, prepared };
+}
+
+/** 产物自检：各卷解出的条目与组装前的文件逐字节一致 */
+async function verifyArchive(deliverables, splitFiles, single) {
+  if (single) return; // 单文件模式档案内嵌在 loader 里，组装时已经过编码，这里不重复
+  const got = new Map();
+  for (const o of deliverables) {
+    if (!/\.tpk$/.test(o.path)) continue;
+    const inner = o.group === 'text' ? await gunzipU8(o.bytes) : o.bytes;
+    for (const [p, b] of extractAll(inner)) got.set(p, b);
+  }
+  for (const f of splitFiles) {
+    const b = got.get(f.path);
+    if (!b || b.length !== f.bytes.length || b.some((v, i) => v !== f.bytes[i])) throw new Error('校验失败：档案里的 ' + f.path + ' 与原文件不一致');
+  }
 }
 
 async function minifyLoader(tpl) {

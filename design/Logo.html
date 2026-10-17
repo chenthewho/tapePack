@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>TapePack Logo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function () {
+  var hide = document.createElement('style');
+  hide.textContent = 'x-dc{display:none!important}';
+  document.head.appendChild(hide);
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  window.DCLogic = class DCLogic {
+    constructor(props) { this.props = props || {}; this.state = {}; }
+    setState(p) {
+      var patch = typeof p === 'function' ? p(this.state, this.props) : p;
+      this.state = Object.assign({}, this.state, patch);
+      if (this.__schedule) this.__schedule();
+    }
+    forceUpdate() { if (this.__schedule) this.__schedule(); }
+    renderVals() { return {}; }
+  };
+
+  var WHOLE = /^\s*\{\{([^}]+)\}\}\s*$/;
+  var ANY = /\{\{([^}]+)\}\}/g;
+  function lit(p) {
+    if (p === 'true') return { v: true };
+    if (p === 'false') return { v: false };
+    if (p === 'null') return { v: null };
+    if (/^-?\d+(\.\d+)?$/.test(p)) return { v: parseFloat(p) };
+    if (/^(['"]).*\1$/.test(p)) return { v: p.slice(1, -1) };
+    return null;
+  }
+  function resolve(p, sc) {
+    p = String(p).trim().replace(/^\{\{|\}\}$/g, '').trim();
+    var l = lit(p);
+    if (l) return l.v;
+    var parts = p.split('.'), cur = sc;
+    for (var i = 0; i < parts.length; i++) { if (cur == null) return undefined; cur = cur[parts[i]]; }
+    return cur;
+  }
+  function interp(s, sc) {
+    return s.replace(ANY, function (_, p) { var v = resolve(p, sc); return v == null ? '' : String(v); });
+  }
+
+  function kids(node, sc, out) { for (var c = node.firstChild; c; c = c.nextSibling) build(c, sc, out); }
+  function build(node, sc, out) {
+    if (node.nodeType === 3) {
+      var t = node.data;
+      out.push(document.createTextNode(t.indexOf('{{') >= 0 ? interp(t, sc) : t));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.localName;
+    if (tag === 'helmet') return;
+    if (tag === 'sc-for') {
+      var list = resolve(node.getAttribute('list') || '', sc) || [];
+      var as = node.getAttribute('as') || 'item';
+      list.forEach(function (item, i) { var s2 = Object.assign({}, sc); s2[as] = item; s2.$index = i; kids(node, s2, out); });
+      return;
+    }
+    if (tag === 'sc-if') { if (resolve(node.getAttribute('value') || '', sc)) kids(node, sc, out); return; }
+    var el = node.namespaceURI === SVG ? document.createElementNS(SVG, tag) : document.createElement(tag);
+    el.__h = {};
+    el.__a = {};
+    var setA = function (k, v) { el.__a[k] = v; el.setAttribute(k, v); };
+    for (var i = 0; i < node.attributes.length; i++) {
+      var a = node.attributes[i], n = a.name, val = a.value;
+      if (/^hint-/.test(n)) continue;
+      var m = WHOLE.exec(val);
+      if (n === 'key') { el.__key = m ? String(resolve(m[1], sc)) : val; continue; }
+      if (m) {
+        var raw = resolve(m[1], sc);
+        if (n === 'ref') { if (typeof raw === 'function') el.__ref = raw; continue; }
+        if (/^on/.test(n)) {
+          if (typeof raw === 'function') {
+            var ev = n.slice(2).toLowerCase();
+            if (ev === 'change' && (tag === 'input' || tag === 'textarea')) ev = 'input';
+            el.__h[ev] = raw;
+          }
+          continue;
+        }
+        var aria = /^aria-/.test(n);
+        if (raw == null || (raw === false && !aria)) continue;
+        if (n === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) el.__value = String(raw);
+        setA(n, raw === true && !aria ? '' : String(raw));
+      } else {
+        setA(n, val.indexOf('{{') >= 0 ? interp(val, sc) : val);
+      }
+    }
+    var cs = [];
+    kids(node, sc, cs);
+    cs.forEach(function (c) { el.appendChild(c); });
+    out.push(el);
+  }
+
+  function bind(el) {
+    if (!el.__h) return;
+    el.__b = el.__b || {};
+    Object.keys(el.__h).forEach(function (ev) {
+      if (el.__b[ev]) return;
+      el.__b[ev] = true;
+      el.addEventListener(ev, function (e) { var f = el.__h && el.__h[ev]; if (f) f(e); });
+    });
+  }
+  var pendingRefs = [];
+  function bindTree(n) {
+    if (n.nodeType !== 1) return;
+    bind(n);
+    if (n.__value !== undefined) n.value = n.__value;
+    if (n.__ref) pendingRefs.push([n.__ref, n]);
+    for (var c = n.firstChild; c; c = c.nextSibling) bindTree(c);
+  }
+  function same(a, b) {
+    return a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.namespaceURI === b.namespaceURI && a.localName === b.localName && a.__key === b.__key));
+  }
+  function morphKids(parent, nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var nw = nodes[i], old = parent.childNodes[i];
+      if (!old) { parent.appendChild(nw); bindTree(nw); }
+      else if (same(old, nw)) morphNode(old, nw);
+      else { parent.replaceChild(nw, old); bindTree(nw); }
+    }
+    while (parent.childNodes.length > nodes.length) parent.removeChild(parent.lastChild);
+  }
+  function morphNode(old, nw) {
+    if (old.nodeType === 3) { if (old.data !== nw.data) old.data = nw.data; return; }
+    // 与上一次模板产出的属性比较（同 React 比较 props），脚本直接改过的样式不会被冲掉
+    var oa = old.__a || {}, na = nw.__a || {}, k;
+    for (k in oa) if (!(k in na)) old.removeAttribute(k);
+    for (k in na) if (oa[k] !== na[k]) old.setAttribute(k, na[k]);
+    old.__a = na;
+    old.__h = nw.__h;
+    bind(old);
+    if (nw.__ref && old.__ref !== nw.__ref) { old.__ref = nw.__ref; pendingRefs.push([nw.__ref, old]); }
+    if (nw.__value !== undefined && old.value !== nw.__value) old.value = nw.__value;
+    morphKids(old, Array.prototype.slice.call(nw.childNodes));
+  }
+
+  function boot() {
+    var xdc = document.querySelector('x-dc');
+    var script = document.querySelector('script[data-dc-script]');
+    if (!xdc || !script) return;
+    var helmet = xdc.querySelector('helmet');
+    if (helmet) { Array.prototype.slice.call(helmet.children).forEach(function (c) { document.head.appendChild(c); }); helmet.remove(); }
+    var Comp = new Function('DCLogic', script.textContent + '\n;return Component;')(window.DCLogic);
+    var inst = new Comp({});
+    var mount = document.createElement('div');
+    mount.id = 'dc-mount';
+    xdc.parentNode.insertBefore(mount, xdc);
+    var pending = false;
+    function render() {
+      var out = []; kids(xdc, inst.renderVals() || {}, out); morphKids(mount, out);
+      var refs = pendingRefs; pendingRefs = [];
+      refs.forEach(function (r) { r[0](r[1]); });
+    }
+    inst.__schedule = function () { if (pending) return; pending = true; Promise.resolve().then(function () { pending = false; render(); }); };
+    render();
+    if (inst.componentDidMount) inst.componentDidMount();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap">
+<style>
+body{margin:0;background:#EFEEEA}
+.lg{--mono:'IBM Plex Mono','Noto Sans SC',ui-monospace,monospace;--disp:'Archivo','Noto Sans SC',sans-serif;font-family:var(--disp)}
+.lg *{box-sizing:border-box}
+</style>
+</helmet>
+<div class="lg" style="width: 1440px; height: 1300px; background: #EFEEEA; color: #111111; padding: 56px 64px; display: flex; flex-direction: column; gap: 40px">
+  <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+    <defs>
+      <linearGradient id="lgTapeLight" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="66" y2="0"><stop offset="0" style="stop-color: #EFEEEA"></stop><stop offset="1" style="stop-color: #F04D12"></stop></linearGradient>
+      <linearGradient id="lgTapeDark" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="66" y2="0"><stop offset="0" style="stop-color: #111111"></stop><stop offset="1" style="stop-color: #F04D12"></stop></linearGradient>
+    </defs>
+  </svg>
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 14px; border-bottom: 1.5px solid #111111">
+    <h1 style="margin: 0; font-size: 40px; font-weight: 900">Logo</h1>
+    <span style="font-family: var(--mono); font-size: 12px; letter-spacing: .08em; color: #5F5E5A">轮心左右对称 · 外壳与大轮同径 · 磁带与轮缘相切</span>
+  </div>
+
+  <!-- 01 外壳方案 -->
+  <section aria-label="外壳方案">
+    <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A; padding-bottom: 12px">01 · S 形走带 · 小轮外壳</div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+      <article style="border: 2px solid #F04D12; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; letter-spacing: .1em"><span>A1 · 实线外壳</span><span style="padding: 3px 8px; background: #F04D12; color: #111111; font-weight: 600">推荐</span></div>
+        <div style="height: 250px; display: flex; align-items: center; justify-content: center; gap: 28px">
+          <svg viewBox="0 0 100 64" width="200" role="img" aria-label="A1：S 形走带，小轮带实线外壳">
+            <rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect>
+            <circle cx="70" cy="40" r="14.2" fill="none" stroke="#EFEEEA" style="stroke-width: 1.6"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeLight)" style="stroke-width: 2.6; stroke-linecap: round"></path>
+            <circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle>
+          </svg>
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 14px">
+            <div style="background: #111111; padding: 12px"><svg viewBox="0 0 100 64" width="80" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#EFEEEA"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.2" fill="none" stroke="#111111" style="stroke-width: 1.6"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeDark)" style="stroke-width: 2.6; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#111111"></circle><circle cx="30" cy="40" r="4" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#EFEEEA"></circle></svg></div>
+            <svg viewBox="0 0 100 64" width="32" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="12" fill="#111111"></rect><rect x="10" y="9" width="80" height="10" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.7" fill="none" stroke="#EFEEEA" style="stroke-width: 2.6"></circle><circle cx="30" cy="40" r="16" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4.5" fill="#111111"></circle><circle cx="70" cy="40" r="8.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4.5" fill="#111111"></circle></svg>
+          </div>
+        </div>
+        <div style="padding: 16px 18px 20px; border-top: 1px solid rgba(17,17,17,.14)">
+          <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">外壳用实线，外径和大轮相同，左右完全对称，最稳。小尺寸下也清楚。</p>
+        </div>
+      </article>
+
+      <article style="border: 1.5px solid #111111; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; letter-spacing: .1em"><span>A1 · 半透明外壳</span><span style="color: #5F5E5A">备选</span></div>
+        <div style="height: 250px; display: flex; align-items: center; justify-content: center; gap: 28px">
+          <svg viewBox="0 0 100 64" width="200" role="img" aria-label="A1：S 形走带，小轮带半透明外壳">
+            <rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect>
+            <circle cx="70" cy="40" r="14.2" fill="none" stroke="#EFEEEA" style="stroke-width: 1.6; stroke-opacity: .5"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeLight)" style="stroke-width: 2.6; stroke-linecap: round"></path>
+            <circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle>
+          </svg>
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 14px">
+            <div style="background: #111111; padding: 12px"><svg viewBox="0 0 100 64" width="80" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#EFEEEA"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.2" fill="none" stroke="#111111" style="stroke-width: 1.6; stroke-opacity: .35"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeDark)" style="stroke-width: 2.6; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#111111"></circle><circle cx="30" cy="40" r="4" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#EFEEEA"></circle></svg></div>
+            <svg viewBox="0 0 100 64" width="32" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="12" fill="#111111"></rect><rect x="10" y="9" width="80" height="10" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.7" fill="none" stroke="#EFEEEA" style="stroke-width: 2.6; stroke-opacity: .5"></circle><circle cx="30" cy="40" r="16" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4.5" fill="#111111"></circle><circle cx="70" cy="40" r="8.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4.5" fill="#111111"></circle></svg>
+          </div>
+        </div>
+        <div style="padding: 16px 18px 20px; border-top: 1px solid rgba(17,17,17,.14)">
+          <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">外壳半透明，满盘和空盘的主次更明显；但小尺寸下外壳容易看不清。</p>
+        </div>
+      </article>
+
+      <article style="border: 1.5px solid #111111; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; letter-spacing: .1em"><span>A1 · 无外壳</span><span style="color: #5F5E5A">上一版</span></div>
+        <div style="height: 250px; display: flex; align-items: center; justify-content: center; gap: 28px">
+          <svg viewBox="0 0 100 64" width="200" role="img" aria-label="A1：S 形走带，无外壳">
+            <rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect>
+            <path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeLight)" style="stroke-width: 2.6; stroke-linecap: round"></path>
+            <circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle>
+          </svg>
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 14px">
+            <div style="background: #111111; padding: 12px"><svg viewBox="0 0 100 64" width="80" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#EFEEEA"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeDark)" style="stroke-width: 2.6; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#111111"></circle><circle cx="30" cy="40" r="4" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#EFEEEA"></circle></svg></div>
+            <svg viewBox="0 0 100 64" width="32" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="12" fill="#111111"></rect><rect x="10" y="9" width="80" height="10" fill="#F04D12"></rect><circle cx="30" cy="40" r="16" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4.5" fill="#111111"></circle><circle cx="70" cy="40" r="8.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4.5" fill="#111111"></circle></svg>
+          </div>
+        </div>
+        <div style="padding: 16px 18px 20px; border-top: 1px solid rgba(17,17,17,.14)">
+          <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">上一版：走线自然，但右侧偏轻，重心落在左边。</p>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- 02 推荐方案规范 -->
+  <section aria-label="推荐方案规范" style="display: flex; flex-direction: column">
+    <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A; padding-bottom: 12px">02 · A1 定稿 · 组合与应用</div>
+    <div style="display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px">
+      <div style="border: 1.5px solid #111111; background: #F7F6F3; height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 22px">
+          <svg viewBox="0 0 100 64" height="72" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.2" fill="none" stroke="#EFEEEA" style="stroke-width: 1.6"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeLight)" style="stroke-width: 2.6; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle></svg>
+          <span style="font-stretch: 125%; font-weight: 900; font-size: 64px; letter-spacing: -.035em; line-height: 1">TAPE<span style="color: #F04D12">P</span>ACK</span>
+        </div>
+        <span style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A">横版组合 · 图形高度 = 字高 × 1.1</span>
+      </div>
+      <div style="background: #111111; height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 18px">
+          <svg viewBox="0 0 100 64" height="56" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#EFEEEA"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.2" fill="none" stroke="#111111" style="stroke-width: 1.6"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeDark)" style="stroke-width: 2.6; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#111111"></circle><circle cx="30" cy="40" r="4" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#EFEEEA"></circle></svg>
+          <span style="font-stretch: 125%; font-weight: 900; font-size: 46px; letter-spacing: -.035em; line-height: 1; color: #EFEEEA">TAPE<span style="color: #F04D12">P</span>ACK</span>
+        </div>
+        <span style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #B3B2AC">深色底 · 机身反白</span>
+      </div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-top: 16px; height: 300px">
+      <div style="border: 1.5px solid #111111; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px">
+          <svg viewBox="0 0 100 64" height="60" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.2" fill="none" stroke="#EFEEEA" style="stroke-width: 1.6"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeLight)" style="stroke-width: 2.6; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle></svg>
+          <span style="font-stretch: 125%; font-weight: 900; font-size: 26px; letter-spacing: -.03em; line-height: 1">TAPE<span style="color: #F04D12">P</span>ACK</span>
+        </div>
+        <div style="padding: 10px 14px; border-top: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; color: #5F5E5A">竖版组合</div>
+      </div>
+
+      <div style="border: 1.5px solid #111111; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px">
+          <svg viewBox="0 0 100 64" height="60" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#EFEEEA"></rect><circle cx="70" cy="40" r="14.4" fill="none" stroke="#EFEEEA" style="stroke-width: 1.2"></circle><path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="#EFEEEA" style="stroke-width: 2.6; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="7.5" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle></svg>
+          <span style="font-stretch: 125%; font-weight: 900; font-size: 26px; letter-spacing: -.03em; line-height: 1">TAPEPACK</span>
+        </div>
+        <div style="padding: 10px 14px; border-top: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; color: #5F5E5A">单色版 · 印章 / 单色印刷</div>
+      </div>
+
+      <div style="border: 1.5px solid #111111; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 18px">
+          <div style="width: 92px; height: 92px; border-radius: 22px; background: #F04D12; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 1.5px #111111">
+            <svg viewBox="0 0 100 64" width="64" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#EFEEEA"></rect><circle cx="70" cy="40" r="14" fill="none" stroke="#EFEEEA" style="stroke-width: 2"></circle><circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="8" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle></svg>
+          </div>
+          <div style="width: 92px; height: 92px; border-radius: 22px; background: #111111; display: flex; align-items: center; justify-content: center">
+            <svg viewBox="0 0 100 64" width="64" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="10" fill="#EFEEEA"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect><circle cx="70" cy="40" r="14" fill="none" stroke="#111111" style="stroke-width: 2"></circle><circle cx="30" cy="40" r="15" fill="#111111"></circle><circle cx="30" cy="40" r="4" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="8" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#EFEEEA"></circle></svg>
+          </div>
+        </div>
+        <div style="padding: 10px 14px; border-top: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; color: #5F5E5A">App 图标（纯图形）· 橙底 / 黑底</div>
+      </div>
+
+      <div style="border: 1.5px solid #111111; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 18px; padding-bottom: 36px">
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg viewBox="0 0 100 64" width="48" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="12" fill="#111111"></rect><rect x="10" y="9" width="80" height="9" fill="#F04D12"></rect><circle cx="70" cy="40" r="13.9" fill="none" stroke="#EFEEEA" style="stroke-width: 2.2"></circle><path d="M30 53.5 C46 53.5 54 34 70 34" fill="none" stroke="url(#lgTapeLight)" style="stroke-width: 3; stroke-linecap: round"></path><circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle><circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle></svg><span style="font-family: var(--mono); font-size: 10px; color: #5F5E5A">48</span></div>
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg viewBox="0 0 100 64" width="32" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="12" fill="#111111"></rect><rect x="10" y="9" width="80" height="10" fill="#F04D12"></rect><circle cx="70" cy="40" r="14.7" fill="none" stroke="#EFEEEA" style="stroke-width: 2.6"></circle><circle cx="30" cy="40" r="16" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4.5" fill="#111111"></circle><circle cx="70" cy="40" r="8.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4.5" fill="#111111"></circle></svg><span style="font-family: var(--mono); font-size: 10px; color: #5F5E5A">32</span></div>
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg viewBox="0 0 100 64" width="24" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="12" fill="#111111"></rect><rect x="10" y="8" width="80" height="12" fill="#F04D12"></rect><circle cx="70" cy="40" r="17" fill="#EFEEEA" style="fill-opacity: .3"></circle><circle cx="30" cy="40" r="17" fill="#EFEEEA"></circle><circle cx="70" cy="40" r="9" fill="#F04D12"></circle></svg><span style="font-family: var(--mono); font-size: 10px; color: #5F5E5A">24</span></div>
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg viewBox="0 0 100 64" width="16" aria-hidden="true"><rect x="0" y="0" width="100" height="64" rx="12" fill="#111111"></rect><rect x="8" y="7" width="84" height="14" fill="#F04D12"></rect><circle cx="70" cy="41" r="18" fill="#EFEEEA" style="fill-opacity: .3"></circle><circle cx="30" cy="41" r="18" fill="#EFEEEA"></circle><circle cx="70" cy="41" r="10" fill="#F04D12"></circle></svg><span style="font-family: var(--mono); font-size: 10px; color: #5F5E5A">16</span></div>
+        </div>
+        <div style="padding: 10px 14px; border-top: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; color: #5F5E5A">小尺寸 · 40–48px 线条加粗，40px 以下去掉磁带线，24px 以下外壳改为色块</div>
+      </div>
+
+      <div style="border: 1.5px solid #111111; background: #F7F6F3; display: flex; flex-direction: column">
+        <div style="flex: 1; display: flex; align-items: center; justify-content: center">
+          <div style="padding: 18px; border: 1px dashed #F04D12">
+            <svg viewBox="0 0 100 64" width="140" aria-hidden="true">
+              <rect x="0" y="0" width="100" height="64" rx="10" fill="#111111"></rect><rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"></rect>
+              <circle cx="70" cy="40" r="14.2" fill="none" stroke="#EFEEEA" style="stroke-width: 1.6"></circle>
+              <path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#lgTapeLight)" style="stroke-width: 2.6; stroke-linecap: round"></path>
+              <circle cx="30" cy="40" r="15" fill="#EFEEEA"></circle><circle cx="30" cy="40" r="4" fill="#111111"></circle>
+              <circle cx="70" cy="40" r="7.5" fill="#F04D12"></circle><circle cx="70" cy="40" r="4" fill="#111111"></circle>
+              <line x1="50" y1="20" x2="50" y2="62" stroke="#F04D12" style="stroke-width: .6; stroke-dasharray: 2 2"></line>
+              <line x1="12" y1="40" x2="88" y2="40" stroke="#F04D12" style="stroke-width: .6; stroke-dasharray: 2 2"></line>
+            </svg>
+          </div>
+        </div>
+        <div style="padding: 10px 14px; border-top: 1px solid rgba(17,17,17,.14); font-family: var(--mono); font-size: 11px; line-height: 1.6; color: #5F5E5A">轮心以中线对称（30 / 70），外壳外径 = 大轮直径，轮心孔同大 · S 形以中心点对称 · 四周留白 ≥ 标签条高度 × 2</div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

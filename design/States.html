@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工作台状态</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function () {
+  var hide = document.createElement('style');
+  hide.textContent = 'x-dc{display:none!important}';
+  document.head.appendChild(hide);
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  window.DCLogic = class DCLogic {
+    constructor(props) { this.props = props || {}; this.state = {}; }
+    setState(p) {
+      var patch = typeof p === 'function' ? p(this.state, this.props) : p;
+      this.state = Object.assign({}, this.state, patch);
+      if (this.__schedule) this.__schedule();
+    }
+    forceUpdate() { if (this.__schedule) this.__schedule(); }
+    renderVals() { return {}; }
+  };
+
+  var WHOLE = /^\s*\{\{([^}]+)\}\}\s*$/;
+  var ANY = /\{\{([^}]+)\}\}/g;
+  function lit(p) {
+    if (p === 'true') return { v: true };
+    if (p === 'false') return { v: false };
+    if (p === 'null') return { v: null };
+    if (/^-?\d+(\.\d+)?$/.test(p)) return { v: parseFloat(p) };
+    if (/^(['"]).*\1$/.test(p)) return { v: p.slice(1, -1) };
+    return null;
+  }
+  function resolve(p, sc) {
+    p = String(p).trim().replace(/^\{\{|\}\}$/g, '').trim();
+    var l = lit(p);
+    if (l) return l.v;
+    var parts = p.split('.'), cur = sc;
+    for (var i = 0; i < parts.length; i++) { if (cur == null) return undefined; cur = cur[parts[i]]; }
+    return cur;
+  }
+  function interp(s, sc) {
+    return s.replace(ANY, function (_, p) { var v = resolve(p, sc); return v == null ? '' : String(v); });
+  }
+
+  function kids(node, sc, out) { for (var c = node.firstChild; c; c = c.nextSibling) build(c, sc, out); }
+  function build(node, sc, out) {
+    if (node.nodeType === 3) {
+      var t = node.data;
+      out.push(document.createTextNode(t.indexOf('{{') >= 0 ? interp(t, sc) : t));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.localName;
+    if (tag === 'helmet') return;
+    if (tag === 'sc-for') {
+      var list = resolve(node.getAttribute('list') || '', sc) || [];
+      var as = node.getAttribute('as') || 'item';
+      list.forEach(function (item, i) { var s2 = Object.assign({}, sc); s2[as] = item; s2.$index = i; kids(node, s2, out); });
+      return;
+    }
+    if (tag === 'sc-if') { if (resolve(node.getAttribute('value') || '', sc)) kids(node, sc, out); return; }
+    var el = node.namespaceURI === SVG ? document.createElementNS(SVG, tag) : document.createElement(tag);
+    el.__h = {};
+    el.__a = {};
+    var setA = function (k, v) { el.__a[k] = v; el.setAttribute(k, v); };
+    for (var i = 0; i < node.attributes.length; i++) {
+      var a = node.attributes[i], n = a.name, val = a.value;
+      if (/^hint-/.test(n)) continue;
+      var m = WHOLE.exec(val);
+      if (n === 'key') { el.__key = m ? String(resolve(m[1], sc)) : val; continue; }
+      if (m) {
+        var raw = resolve(m[1], sc);
+        if (n === 'ref') { if (typeof raw === 'function') el.__ref = raw; continue; }
+        if (/^on/.test(n)) {
+          if (typeof raw === 'function') {
+            var ev = n.slice(2).toLowerCase();
+            if (ev === 'change' && (tag === 'input' || tag === 'textarea')) ev = 'input';
+            el.__h[ev] = raw;
+          }
+          continue;
+        }
+        var aria = /^aria-/.test(n);
+        if (raw == null || (raw === false && !aria)) continue;
+        if (n === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) el.__value = String(raw);
+        setA(n, raw === true && !aria ? '' : String(raw));
+      } else {
+        setA(n, val.indexOf('{{') >= 0 ? interp(val, sc) : val);
+      }
+    }
+    var cs = [];
+    kids(node, sc, cs);
+    cs.forEach(function (c) { el.appendChild(c); });
+    out.push(el);
+  }
+
+  function bind(el) {
+    if (!el.__h) return;
+    el.__b = el.__b || {};
+    Object.keys(el.__h).forEach(function (ev) {
+      if (el.__b[ev]) return;
+      el.__b[ev] = true;
+      el.addEventListener(ev, function (e) { var f = el.__h && el.__h[ev]; if (f) f(e); });
+    });
+  }
+  var pendingRefs = [];
+  function bindTree(n) {
+    if (n.nodeType !== 1) return;
+    bind(n);
+    if (n.__value !== undefined) n.value = n.__value;
+    if (n.__ref) pendingRefs.push([n.__ref, n]);
+    for (var c = n.firstChild; c; c = c.nextSibling) bindTree(c);
+  }
+  function same(a, b) {
+    return a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.namespaceURI === b.namespaceURI && a.localName === b.localName && a.__key === b.__key));
+  }
+  function morphKids(parent, nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var nw = nodes[i], old = parent.childNodes[i];
+      if (!old) { parent.appendChild(nw); bindTree(nw); }
+      else if (same(old, nw)) morphNode(old, nw);
+      else { parent.replaceChild(nw, old); bindTree(nw); }
+    }
+    while (parent.childNodes.length > nodes.length) parent.removeChild(parent.lastChild);
+  }
+  function morphNode(old, nw) {
+    if (old.nodeType === 3) { if (old.data !== nw.data) old.data = nw.data; return; }
+    // 与上一次模板产出的属性比较（同 React 比较 props），脚本直接改过的样式不会被冲掉
+    var oa = old.__a || {}, na = nw.__a || {}, k;
+    for (k in oa) if (!(k in na)) old.removeAttribute(k);
+    for (k in na) if (oa[k] !== na[k]) old.setAttribute(k, na[k]);
+    old.__a = na;
+    old.__h = nw.__h;
+    bind(old);
+    if (nw.__ref && old.__ref !== nw.__ref) { old.__ref = nw.__ref; pendingRefs.push([nw.__ref, old]); }
+    if (nw.__value !== undefined && old.value !== nw.__value) old.value = nw.__value;
+    morphKids(old, Array.prototype.slice.call(nw.childNodes));
+  }
+
+  function boot() {
+    var xdc = document.querySelector('x-dc');
+    var script = document.querySelector('script[data-dc-script]');
+    if (!xdc || !script) return;
+    var helmet = xdc.querySelector('helmet');
+    if (helmet) { Array.prototype.slice.call(helmet.children).forEach(function (c) { document.head.appendChild(c); }); helmet.remove(); }
+    var Comp = new Function('DCLogic', script.textContent + '\n;return Component;')(window.DCLogic);
+    var inst = new Comp({});
+    var mount = document.createElement('div');
+    mount.id = 'dc-mount';
+    xdc.parentNode.insertBefore(mount, xdc);
+    var pending = false;
+    function render() {
+      var out = []; kids(xdc, inst.renderVals() || {}, out); morphKids(mount, out);
+      var refs = pendingRefs; pendingRefs = [];
+      refs.forEach(function (r) { r[0](r[1]); });
+    }
+    inst.__schedule = function () { if (pending) return; pending = true; Promise.resolve().then(function () { pending = false; render(); }); };
+    render();
+    if (inst.componentDidMount) inst.componentDidMount();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap">
+<style>
+body{margin:0;background:#EFEEEA}
+a{color:#111111}a:hover{color:#5F5E5A}
+.st{--mono:'IBM Plex Mono','Noto Sans SC',ui-monospace,monospace;--disp:'Archivo','Noto Sans SC',sans-serif;font-family:var(--disp)}
+.st *{box-sizing:border-box}
+.st button{font:inherit;color:inherit;cursor:pointer}
+@keyframes st-spin{to{transform:rotate(360deg)}}
+@keyframes st-load{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+.st-spin{animation:st-spin 1.6s linear infinite;transform-box:fill-box;transform-origin:center}
+.st-spin-slow{animation:st-spin 4s linear infinite;transform-box:fill-box;transform-origin:center}
+.st-load{animation:st-load 1.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.st *{animation:none !important}}
+</style>
+</helmet>
+<div class="st" style="width: 1440px; height: 1400px; background: #EFEEEA; color: #111111; padding: 56px 64px; display: flex; flex-direction: column; gap: 24px">
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 14px; border-bottom: 1px solid #111111">
+    <h1 style="margin: 0; font-size: 36px; font-weight: 900">工作台 · 状态</h1>
+    <span style="font-family: var(--mono); font-size: 12px; letter-spacing: .08em; color: #5F5E5A">A2 / 空态 · 进行中 · 异常</span>
+  </div>
+
+  <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A">入口 1 · 链上地址分析</div>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: 540px; border-top: 1px solid rgba(17,17,17,.12); border-left: 1px solid rgba(17,17,17,.12)">
+
+    <section aria-label="空态" style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+      <div style="display: flex; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid rgba(17,17,17,.12); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A"><span>空态</span><span>01</span></div>
+      <div style="flex: 1; padding: 28px 24px; display: flex; flex-direction: column; gap: 14px">
+        <svg width="120" height="78" viewBox="0 0 120 78" aria-hidden="true" style="align-self: center; margin-top: 12px"><rect x="1" y="1" width="118" height="76" rx="6" fill="none" stroke="#B3B2AC" style="stroke-width: 1.5"></rect><circle cx="40" cy="38" r="12" fill="none" stroke="#B3B2AC" style="stroke-width: 1.5"></circle><circle cx="80" cy="38" r="12" fill="none" stroke="#B3B2AC" style="stroke-width: 1.5"></circle></svg>
+        <p style="margin: 8px 0 0; text-align: center; font-size: 16px; font-weight: 900">还没有插入磁带</p>
+        <p style="margin: 0; text-align: center; font-size: 13px; line-height: 1.6; color: #5F5E5A">输入容器地址或站点名，读取链上文件后估算节省。</p>
+        <label style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-family: var(--mono); font-size: 11px; color: #5F5E5A">容器地址或站点名
+          <input type="text" placeholder="0x… 或 xxx.tape" style="height: 46px; padding: 0 12px; border: 1px solid rgba(17,17,17,.3); border-radius: 2px; background: #F7F6F3; font-family: var(--mono); font-size: 14px">
+        </label>
+        <button type="button" disabled style="margin-top: auto; min-height: 46px; border: 0; border-radius: 2px; background: #DEDDD7; color: #5F5E5A; font-family: var(--mono); font-size: 12px; letter-spacing: .08em; cursor: not-allowed">读取 ▶</button>
+      </div>
+    </section>
+
+    <section aria-label="读取中" style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+      <div style="display: flex; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid rgba(17,17,17,.12); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A"><span>读取中</span><span>02</span></div>
+      <div style="flex: 1; padding: 28px 24px; display: flex; flex-direction: column; gap: 16px">
+        <svg viewBox="0 0 240 80" aria-hidden="true" style="width: 70%; align-self: center">
+          <rect x="1" y="1" width="238" height="78" rx="39" fill="none" stroke="#111111" style="stroke-width: 1.5"></rect>
+          <g class="st-spin-slow"><circle cx="70" cy="40" r="20" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="68" y="22" width="4" height="7" fill="#111111"></rect><rect x="68" y="22" width="4" height="7" fill="#111111" transform="rotate(120 70 40)"></rect><rect x="68" y="22" width="4" height="7" fill="#111111" transform="rotate(240 70 40)"></rect></g>
+          <g class="st-spin"><circle cx="170" cy="40" r="20" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="168" y="22" width="4" height="7" fill="#111111"></rect><rect x="168" y="22" width="4" height="7" fill="#111111" transform="rotate(120 170 40)"></rect><rect x="168" y="22" width="4" height="7" fill="#111111" transform="rotate(240 170 40)"></rect></g>
+        </svg>
+        <div style="font-stretch: 110%; font-weight: 900; font-size: 56px; line-height: 1; margin-top: 8px">12 <span style="font-size: 26px; color: #6B6A66">/ 20</span></div>
+        <div style="font-family: var(--mono); font-size: 12px; color: #5F5E5A">已取 12 / 20 个文件 · 61.4 KB · BNB Smart Chain</div>
+        <div style="height: 2px; background: #DEDDD7"><div style="width: 60%; height: 2px; background: #111111"></div></div>
+        <div style="font-family: var(--mono); font-size: 11px; line-height: 1.9; color: #6B6A66"><div>✓ index.html</div><div>✓ 0.html</div><div style="color: #111111">… design/copy.zh.txt</div></div>
+        <button type="button" style="margin-top: auto; min-height: 44px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">停止</button>
+      </div>
+    </section>
+
+    <section aria-label="错误" style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+      <div style="display: flex; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid rgba(17,17,17,.12); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A"><span>错误</span><span>03</span></div>
+      <div style="flex: 1; padding: 12px 24px 24px; display: flex; flex-direction: column">
+        <div role="alert" style="padding: 18px 0; border-bottom: 1px solid rgba(17,17,17,.12)">
+          <b style="font-size: 15px">地址格式无效</b>
+          <p style="margin: 6px 0 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">需要 0x 开头的 40 位十六进制地址，或 xxx.tape 站点名。</p>
+        </div>
+        <div role="alert" style="padding: 18px 0; border-bottom: 1px solid rgba(17,17,17,.12)">
+          <b style="font-size: 15px">未找到站点</b>
+          <p style="margin: 6px 0 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">三条链的 SiteRegistry 中都没有这个名字。检查拼写，或改用容器地址。</p>
+        </div>
+        <div role="alert" style="padding: 18px 0">
+          <div style="display: flex; justify-content: space-between; align-items: baseline"><b style="font-size: 15px">RPC 超时</b><span style="font-family: var(--mono); font-size: 11px; color: #6B6A66">已取 14 / 20</span></div>
+          <p style="margin: 6px 0 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">节点没有响应。已读取的文件会保留，重试时从断点继续。</p>
+          <div style="display: flex; gap: 6px; margin-top: 14px">
+            <button type="button" style="flex: 1; min-height: 44px; border: 0; border-radius: 2px; background: #111111; color: #EFEEEA; font-family: var(--mono); font-size: 12px">从断点重试</button>
+            <button type="button" style="flex: 1; min-height: 44px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">换一个 RPC</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A; margin-top: 8px">入口 2 · 上传与压缩（示例：spa 单页应用基准）</div>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: 540px; border-top: 1px solid rgba(17,17,17,.12); border-left: 1px solid rgba(17,17,17,.12)">
+
+    <section aria-label="拖入中" style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+      <div style="display: flex; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid rgba(17,17,17,.12); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A"><span>拖入中</span><span>04</span></div>
+      <div style="flex: 1; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+        <div style="flex: 1; border: 1px dashed #111111; background: #E6E5E0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 18px">
+          <svg width="64" height="42" viewBox="0 0 64 42" aria-hidden="true"><rect x="1" y="1" width="62" height="40" rx="4" fill="none" stroke="#111111" style="stroke-width: 1.5"></rect><circle cx="21" cy="21" r="6" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><circle cx="43" cy="21" r="6" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle></svg>
+          <p style="margin: 0; font-size: 18px; font-weight: 900">松手，插入磁带</p>
+          <p style="margin: 0; font-family: var(--mono); font-size: 11px; color: #5F5E5A">dist/ · 6 个文件 · 95.97 KB</p>
+        </div>
+        <p style="margin: 0; font-family: var(--mono); font-size: 10px; line-height: 1.8; color: #6B6A66">本地处理，不上传服务器 · 单文件 &gt;8.4 MB 自动分片 · 整站上限 32 MB</p>
+        <p style="margin: 0; font-size: 12px; line-height: 1.6; color: #5F5E5A">超出 32 MB：提示「整站超出上限」，并列出最大的 5 个文件供取舍。</p>
+      </div>
+    </section>
+
+    <section aria-label="压缩前分析" style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+      <div style="display: flex; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid rgba(17,17,17,.12); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A"><span>压缩前分析</span><span>05</span></div>
+      <div style="flex: 1; padding: 20px 24px; display: flex; flex-direction: column">
+        <div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">6 个文件 · 95.97 KB · 入口 index.html · 单页 · 无 Worker</div>
+        <div style="margin-top: 14px; border-top: 1px solid #111111; font-family: var(--mono); font-size: 12px">
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(17,17,17,.12)"><span>assets/app.js</span><span style="text-align: right">54.1 KB</span><span></span></div>
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(17,17,17,.12)"><span>assets/app.js.map</span><span style="text-align: right">25.1 KB</span><span></span></div>
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(17,17,17,.12)"><span>assets/app.css</span><span style="text-align: right">8.5 KB</span><span></span></div>
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(17,17,17,.12)"><span>assets/data.json</span><span style="text-align: right">7.8 KB</span><span></span></div>
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px; gap: 8px; padding: 8px 0; border-bottom: 1px solid rgba(17,17,17,.12)"><span>index.html · 入口</span><span style="text-align: right">444 B</span><span></span></div>
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px; gap: 8px; align-items: center; padding: 8px 0; color: #6B6A66"><span>README.md · 将剪枝</span><span style="text-align: right; text-decoration: line-through">36 B</span><label style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 11px; color: #111111"><input type="checkbox" style="width: 15px; height: 15px; accent-color: #111111">保留</label></div>
+        </div>
+        <div style="margin-top: auto; padding-top: 14px; border-top: 1px solid rgba(17,17,17,.12)">
+          <div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">不压缩直接上链 · 21,423,936 gas</div>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; font-family: var(--mono); font-size: 11px; color: #6B6A66">
+            <div>BNB<b style="display: block; font-size: 15px; color: #111111">$[X.XX]</b></div>
+            <div>X Layer<b style="display: block; font-size: 15px; color: #111111">$[X.XX]</b></div>
+            <div>Base<b style="display: block; font-size: 15px; color: #111111">$[X.XX]</b></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-label="压缩中" style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+      <div style="display: flex; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid rgba(17,17,17,.12); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A"><span>压缩中</span><span>06</span></div>
+      <div style="flex: 1; padding: 20px 24px; display: flex; flex-direction: column">
+        <div style="border-top: 1px solid #111111; font-size: 13px">
+          <div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 20px; gap: 10px; padding: 12px 0; border-bottom: 1px solid rgba(17,17,17,.12)"><span style="font-family: var(--mono); font-size: 11px; color: #6B6A66">01</span><span><b>剪枝</b> <span style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">−1 文件</span></span><span style="font-family: var(--mono)">✓</span></div>
+          <div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 20px; gap: 10px; padding: 12px 0; border-bottom: 1px solid rgba(17,17,17,.12)"><span style="font-family: var(--mono); font-size: 11px; color: #6B6A66">02</span><span><b>压缩代码</b> <span style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">JS −17.8 KB</span></span><span style="font-family: var(--mono)">✓</span></div>
+          <div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 20px; gap: 10px; padding: 12px 0; border-bottom: 1px solid rgba(17,17,17,.12); color: #6B6A66"><span style="font-family: var(--mono); font-size: 11px">03</span><span><b>图片优化</b> <span style="font-family: var(--mono); font-size: 11px">跳过</span></span><span style="font-family: var(--mono)">–</span></div>
+          <div style="padding: 12px 0; border-bottom: 1px solid rgba(17,17,17,.12)">
+            <div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 20px; gap: 10px"><span style="font-family: var(--mono); font-size: 11px; color: #6B6A66">04</span><span><b>生成档案</b> <span style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">62%</span></span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g class="st-spin"><circle cx="8" cy="8" r="6" fill="none" stroke="#DEDDD7" style="stroke-width: 2"></circle><path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke="#111111" style="stroke-width: 2"></path></g></svg></div>
+            <div style="height: 2px; margin: 10px 0 0 38px; background: #DEDDD7"><div style="width: 62%; height: 2px; background: #111111"></div></div>
+          </div>
+          <div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 20px; gap: 10px; padding: 12px 0; color: #6B6A66"><span style="font-family: var(--mono); font-size: 11px">05</span><span><b>校验</b></span><span style="font-family: var(--mono)">○</span></div>
+        </div>
+        <div style="margin-top: auto; display: flex; justify-content: space-between; align-items: baseline; padding-top: 14px; border-top: 1px solid rgba(17,17,17,.12)">
+          <span style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">当前体积</span>
+          <span style="font-stretch: 110%; font-weight: 900; font-size: 30px">76.86 KB</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1400}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

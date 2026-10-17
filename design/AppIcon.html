@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TapePack App Icon</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function () {
+  var hide = document.createElement('style');
+  hide.textContent = 'x-dc{display:none!important}';
+  document.head.appendChild(hide);
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  window.DCLogic = class DCLogic {
+    constructor(props) { this.props = props || {}; this.state = {}; }
+    setState(p) {
+      var patch = typeof p === 'function' ? p(this.state, this.props) : p;
+      this.state = Object.assign({}, this.state, patch);
+      if (this.__schedule) this.__schedule();
+    }
+    forceUpdate() { if (this.__schedule) this.__schedule(); }
+    renderVals() { return {}; }
+  };
+
+  var WHOLE = /^\s*\{\{([^}]+)\}\}\s*$/;
+  var ANY = /\{\{([^}]+)\}\}/g;
+  function lit(p) {
+    if (p === 'true') return { v: true };
+    if (p === 'false') return { v: false };
+    if (p === 'null') return { v: null };
+    if (/^-?\d+(\.\d+)?$/.test(p)) return { v: parseFloat(p) };
+    if (/^(['"]).*\1$/.test(p)) return { v: p.slice(1, -1) };
+    return null;
+  }
+  function resolve(p, sc) {
+    p = String(p).trim().replace(/^\{\{|\}\}$/g, '').trim();
+    var l = lit(p);
+    if (l) return l.v;
+    var parts = p.split('.'), cur = sc;
+    for (var i = 0; i < parts.length; i++) { if (cur == null) return undefined; cur = cur[parts[i]]; }
+    return cur;
+  }
+  function interp(s, sc) {
+    return s.replace(ANY, function (_, p) { var v = resolve(p, sc); return v == null ? '' : String(v); });
+  }
+
+  function kids(node, sc, out) { for (var c = node.firstChild; c; c = c.nextSibling) build(c, sc, out); }
+  function build(node, sc, out) {
+    if (node.nodeType === 3) {
+      var t = node.data;
+      out.push(document.createTextNode(t.indexOf('{{') >= 0 ? interp(t, sc) : t));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.localName;
+    if (tag === 'helmet') return;
+    if (tag === 'sc-for') {
+      var list = resolve(node.getAttribute('list') || '', sc) || [];
+      var as = node.getAttribute('as') || 'item';
+      list.forEach(function (item, i) { var s2 = Object.assign({}, sc); s2[as] = item; s2.$index = i; kids(node, s2, out); });
+      return;
+    }
+    if (tag === 'sc-if') { if (resolve(node.getAttribute('value') || '', sc)) kids(node, sc, out); return; }
+    var el = node.namespaceURI === SVG ? document.createElementNS(SVG, tag) : document.createElement(tag);
+    el.__h = {};
+    el.__a = {};
+    var setA = function (k, v) { el.__a[k] = v; el.setAttribute(k, v); };
+    for (var i = 0; i < node.attributes.length; i++) {
+      var a = node.attributes[i], n = a.name, val = a.value;
+      if (/^hint-/.test(n)) continue;
+      var m = WHOLE.exec(val);
+      if (n === 'key') { el.__key = m ? String(resolve(m[1], sc)) : val; continue; }
+      if (m) {
+        var raw = resolve(m[1], sc);
+        if (n === 'ref') { if (typeof raw === 'function') el.__ref = raw; continue; }
+        if (/^on/.test(n)) {
+          if (typeof raw === 'function') {
+            var ev = n.slice(2).toLowerCase();
+            if (ev === 'change' && (tag === 'input' || tag === 'textarea')) ev = 'input';
+            el.__h[ev] = raw;
+          }
+          continue;
+        }
+        var aria = /^aria-/.test(n);
+        if (raw == null || (raw === false && !aria)) continue;
+        if (n === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) el.__value = String(raw);
+        setA(n, raw === true && !aria ? '' : String(raw));
+      } else {
+        setA(n, val.indexOf('{{') >= 0 ? interp(val, sc) : val);
+      }
+    }
+    var cs = [];
+    kids(node, sc, cs);
+    cs.forEach(function (c) { el.appendChild(c); });
+    out.push(el);
+  }
+
+  function bind(el) {
+    if (!el.__h) return;
+    el.__b = el.__b || {};
+    Object.keys(el.__h).forEach(function (ev) {
+      if (el.__b[ev]) return;
+      el.__b[ev] = true;
+      el.addEventListener(ev, function (e) { var f = el.__h && el.__h[ev]; if (f) f(e); });
+    });
+  }
+  var pendingRefs = [];
+  function bindTree(n) {
+    if (n.nodeType !== 1) return;
+    bind(n);
+    if (n.__value !== undefined) n.value = n.__value;
+    if (n.__ref) pendingRefs.push([n.__ref, n]);
+    for (var c = n.firstChild; c; c = c.nextSibling) bindTree(c);
+  }
+  function same(a, b) {
+    return a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.namespaceURI === b.namespaceURI && a.localName === b.localName && a.__key === b.__key));
+  }
+  function morphKids(parent, nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var nw = nodes[i], old = parent.childNodes[i];
+      if (!old) { parent.appendChild(nw); bindTree(nw); }
+      else if (same(old, nw)) morphNode(old, nw);
+      else { parent.replaceChild(nw, old); bindTree(nw); }
+    }
+    while (parent.childNodes.length > nodes.length) parent.removeChild(parent.lastChild);
+  }
+  function morphNode(old, nw) {
+    if (old.nodeType === 3) { if (old.data !== nw.data) old.data = nw.data; return; }
+    // 与上一次模板产出的属性比较（同 React 比较 props），脚本直接改过的样式不会被冲掉
+    var oa = old.__a || {}, na = nw.__a || {}, k;
+    for (k in oa) if (!(k in na)) old.removeAttribute(k);
+    for (k in na) if (oa[k] !== na[k]) old.setAttribute(k, na[k]);
+    old.__a = na;
+    old.__h = nw.__h;
+    bind(old);
+    if (nw.__ref && old.__ref !== nw.__ref) { old.__ref = nw.__ref; pendingRefs.push([nw.__ref, old]); }
+    if (nw.__value !== undefined && old.value !== nw.__value) old.value = nw.__value;
+    morphKids(old, Array.prototype.slice.call(nw.childNodes));
+  }
+
+  function boot() {
+    var xdc = document.querySelector('x-dc');
+    var script = document.querySelector('script[data-dc-script]');
+    if (!xdc || !script) return;
+    var helmet = xdc.querySelector('helmet');
+    if (helmet) { Array.prototype.slice.call(helmet.children).forEach(function (c) { document.head.appendChild(c); }); helmet.remove(); }
+    var Comp = new Function('DCLogic', script.textContent + '\n;return Component;')(window.DCLogic);
+    var inst = new Comp({});
+    var mount = document.createElement('div');
+    mount.id = 'dc-mount';
+    xdc.parentNode.insertBefore(mount, xdc);
+    var pending = false;
+    function render() {
+      var out = []; kids(xdc, inst.renderVals() || {}, out); morphKids(mount, out);
+      var refs = pendingRefs; pendingRefs = [];
+      refs.forEach(function (r) { r[0](r[1]); });
+    }
+    inst.__schedule = function () { if (pending) return; pending = true; Promise.resolve().then(function () { pending = false; render(); }); };
+    render();
+    if (inst.componentDidMount) inst.componentDidMount();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div role="img" aria-label="TapePack app icon" style="width: 1024px; height: 1024px; position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 64px; font-family: 'Archivo', sans-serif; background: {{c.bg}}">
+  <svg viewBox="0 0 100 64" width="560" height="358" aria-hidden="true" style="display: block">
+    <defs>
+      <linearGradient id="aiTape" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="66" y2="0"><stop offset="0" style="stop-color: {{c.t0}}"></stop><stop offset="1" style="stop-color: {{c.t1}}"></stop></linearGradient>
+    </defs>
+    <rect x="0" y="0" width="100" height="64" rx="10" fill="{{c.body}}"></rect>
+    <rect x="10" y="9" width="80" height="7" rx="1" fill="{{c.stripe}}"></rect>
+    <circle cx="70" cy="40" r="14.2" fill="none" stroke="{{c.shell}}" style="stroke-width: 1.6"></circle>
+    <path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#aiTape)" style="stroke-width: 2.6; stroke-linecap: round"></path>
+    <circle cx="30" cy="40" r="15" fill="{{c.reel}}"></circle>
+    <circle cx="30" cy="40" r="4" fill="{{c.hub}}"></circle>
+    <circle cx="70" cy="40" r="7.5" fill="{{c.small}}"></circle>
+    <circle cx="70" cy="40" r="4" fill="{{c.hub}}"></circle>
+  </svg>
+  <div style="font-stretch: 125%; font-weight: 900; font-size: 104px; line-height: 1; letter-spacing: -.035em; white-space: nowrap; color: {{c.word}}">TAPE<span style="color: {{c.p}}">P</span>ACK</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"variant":{"editor":"enum","options":["dark","orange","paper"],"default":"dark","section":"配色"},"$preview":{"width":1024,"height":1024}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const INK = '#111111', PAPER = '#EFEEEA', OR = '#F04D12';
+    const sets = {
+      dark: { bg: INK, body: PAPER, stripe: OR, reel: INK, hub: PAPER, small: OR, shell: INK, t0: INK, t1: OR, word: PAPER, p: OR },
+      orange: { bg: OR, body: INK, stripe: PAPER, reel: PAPER, hub: INK, small: OR, shell: PAPER, t0: PAPER, t1: OR, word: INK, p: PAPER },
+      paper: { bg: PAPER, body: INK, stripe: OR, reel: PAPER, hub: INK, small: OR, shell: PAPER, t0: PAPER, t1: OR, word: INK, p: OR },
+    };
+    return { c: sets[this.props.variant] || sets.dark };
+  }
+}
+</script>
+</body>
+</html>

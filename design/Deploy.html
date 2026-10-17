@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>直接上链流程</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function () {
+  var hide = document.createElement('style');
+  hide.textContent = 'x-dc{display:none!important}';
+  document.head.appendChild(hide);
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  window.DCLogic = class DCLogic {
+    constructor(props) { this.props = props || {}; this.state = {}; }
+    setState(p) {
+      var patch = typeof p === 'function' ? p(this.state, this.props) : p;
+      this.state = Object.assign({}, this.state, patch);
+      if (this.__schedule) this.__schedule();
+    }
+    forceUpdate() { if (this.__schedule) this.__schedule(); }
+    renderVals() { return {}; }
+  };
+
+  var WHOLE = /^\s*\{\{([^}]+)\}\}\s*$/;
+  var ANY = /\{\{([^}]+)\}\}/g;
+  function lit(p) {
+    if (p === 'true') return { v: true };
+    if (p === 'false') return { v: false };
+    if (p === 'null') return { v: null };
+    if (/^-?\d+(\.\d+)?$/.test(p)) return { v: parseFloat(p) };
+    if (/^(['"]).*\1$/.test(p)) return { v: p.slice(1, -1) };
+    return null;
+  }
+  function resolve(p, sc) {
+    p = String(p).trim().replace(/^\{\{|\}\}$/g, '').trim();
+    var l = lit(p);
+    if (l) return l.v;
+    var parts = p.split('.'), cur = sc;
+    for (var i = 0; i < parts.length; i++) { if (cur == null) return undefined; cur = cur[parts[i]]; }
+    return cur;
+  }
+  function interp(s, sc) {
+    return s.replace(ANY, function (_, p) { var v = resolve(p, sc); return v == null ? '' : String(v); });
+  }
+
+  function kids(node, sc, out) { for (var c = node.firstChild; c; c = c.nextSibling) build(c, sc, out); }
+  function build(node, sc, out) {
+    if (node.nodeType === 3) {
+      var t = node.data;
+      out.push(document.createTextNode(t.indexOf('{{') >= 0 ? interp(t, sc) : t));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.localName;
+    if (tag === 'helmet') return;
+    if (tag === 'sc-for') {
+      var list = resolve(node.getAttribute('list') || '', sc) || [];
+      var as = node.getAttribute('as') || 'item';
+      list.forEach(function (item, i) { var s2 = Object.assign({}, sc); s2[as] = item; s2.$index = i; kids(node, s2, out); });
+      return;
+    }
+    if (tag === 'sc-if') { if (resolve(node.getAttribute('value') || '', sc)) kids(node, sc, out); return; }
+    var el = node.namespaceURI === SVG ? document.createElementNS(SVG, tag) : document.createElement(tag);
+    el.__h = {};
+    el.__a = {};
+    var setA = function (k, v) { el.__a[k] = v; el.setAttribute(k, v); };
+    for (var i = 0; i < node.attributes.length; i++) {
+      var a = node.attributes[i], n = a.name, val = a.value;
+      if (/^hint-/.test(n)) continue;
+      var m = WHOLE.exec(val);
+      if (n === 'key') { el.__key = m ? String(resolve(m[1], sc)) : val; continue; }
+      if (m) {
+        var raw = resolve(m[1], sc);
+        if (n === 'ref') { if (typeof raw === 'function') el.__ref = raw; continue; }
+        if (/^on/.test(n)) {
+          if (typeof raw === 'function') {
+            var ev = n.slice(2).toLowerCase();
+            if (ev === 'change' && (tag === 'input' || tag === 'textarea')) ev = 'input';
+            el.__h[ev] = raw;
+          }
+          continue;
+        }
+        var aria = /^aria-/.test(n);
+        if (raw == null || (raw === false && !aria)) continue;
+        if (n === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) el.__value = String(raw);
+        setA(n, raw === true && !aria ? '' : String(raw));
+      } else {
+        setA(n, val.indexOf('{{') >= 0 ? interp(val, sc) : val);
+      }
+    }
+    var cs = [];
+    kids(node, sc, cs);
+    cs.forEach(function (c) { el.appendChild(c); });
+    out.push(el);
+  }
+
+  function bind(el) {
+    if (!el.__h) return;
+    el.__b = el.__b || {};
+    Object.keys(el.__h).forEach(function (ev) {
+      if (el.__b[ev]) return;
+      el.__b[ev] = true;
+      el.addEventListener(ev, function (e) { var f = el.__h && el.__h[ev]; if (f) f(e); });
+    });
+  }
+  var pendingRefs = [];
+  function bindTree(n) {
+    if (n.nodeType !== 1) return;
+    bind(n);
+    if (n.__value !== undefined) n.value = n.__value;
+    if (n.__ref) pendingRefs.push([n.__ref, n]);
+    for (var c = n.firstChild; c; c = c.nextSibling) bindTree(c);
+  }
+  function same(a, b) {
+    return a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.namespaceURI === b.namespaceURI && a.localName === b.localName && a.__key === b.__key));
+  }
+  function morphKids(parent, nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var nw = nodes[i], old = parent.childNodes[i];
+      if (!old) { parent.appendChild(nw); bindTree(nw); }
+      else if (same(old, nw)) morphNode(old, nw);
+      else { parent.replaceChild(nw, old); bindTree(nw); }
+    }
+    while (parent.childNodes.length > nodes.length) parent.removeChild(parent.lastChild);
+  }
+  function morphNode(old, nw) {
+    if (old.nodeType === 3) { if (old.data !== nw.data) old.data = nw.data; return; }
+    // 与上一次模板产出的属性比较（同 React 比较 props），脚本直接改过的样式不会被冲掉
+    var oa = old.__a || {}, na = nw.__a || {}, k;
+    for (k in oa) if (!(k in na)) old.removeAttribute(k);
+    for (k in na) if (oa[k] !== na[k]) old.setAttribute(k, na[k]);
+    old.__a = na;
+    old.__h = nw.__h;
+    bind(old);
+    if (nw.__ref && old.__ref !== nw.__ref) { old.__ref = nw.__ref; pendingRefs.push([nw.__ref, old]); }
+    if (nw.__value !== undefined && old.value !== nw.__value) old.value = nw.__value;
+    morphKids(old, Array.prototype.slice.call(nw.childNodes));
+  }
+
+  function boot() {
+    var xdc = document.querySelector('x-dc');
+    var script = document.querySelector('script[data-dc-script]');
+    if (!xdc || !script) return;
+    var helmet = xdc.querySelector('helmet');
+    if (helmet) { Array.prototype.slice.call(helmet.children).forEach(function (c) { document.head.appendChild(c); }); helmet.remove(); }
+    var Comp = new Function('DCLogic', script.textContent + '\n;return Component;')(window.DCLogic);
+    var inst = new Comp({});
+    var mount = document.createElement('div');
+    mount.id = 'dc-mount';
+    xdc.parentNode.insertBefore(mount, xdc);
+    var pending = false;
+    function render() {
+      var out = []; kids(xdc, inst.renderVals() || {}, out); morphKids(mount, out);
+      var refs = pendingRefs; pendingRefs = [];
+      refs.forEach(function (r) { r[0](r[1]); });
+    }
+    inst.__schedule = function () { if (pending) return; pending = true; Promise.resolve().then(function () { pending = false; render(); }); };
+    render();
+    if (inst.componentDidMount) inst.componentDidMount();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap">
+<style>
+body{margin:0;background:#EFEEEA}
+a{color:#111111}a:hover{color:#5F5E5A}
+.dp{--mono:'IBM Plex Mono','Noto Sans SC',ui-monospace,monospace;--disp:'Archivo','Noto Sans SC',sans-serif;font-family:var(--disp)}
+.dp *{box-sizing:border-box}
+.dp button{font:inherit;color:inherit;cursor:pointer}
+.dp :focus-visible{outline:2px solid #111111;outline-offset:2px}
+@keyframes dp-spin{to{transform:rotate(360deg)}}
+@keyframes dp-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.dp-spin{animation:dp-spin 1.4s linear infinite;transform-box:fill-box;transform-origin:center}
+.dp-spin-slow{animation:dp-spin 4s linear infinite;transform-box:fill-box;transform-origin:center}
+.dp-in{animation:dp-in .4s cubic-bezier(.2,.8,.2,1) both}
+.dp-row{transition:background .15s}
+.dp-row:hover{background:rgba(17,17,17,.04)}
+@media (prefers-reduced-motion:reduce){.dp *{animation:none !important}}
+</style>
+</helmet>
+<div class="dp" style="width: 1440px; height: 1240px; background: #EFEEEA; color: #111111; padding: 56px 64px; display: flex; flex-direction: column; gap: 28px">
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 14px; border-bottom: 1px solid #111111">
+    <h1 style="margin: 0; font-size: 36px; font-weight: 900">交付 · 直接上链</h1>
+    <span style="font-family: var(--mono); font-size: 12px; letter-spacing: .08em; color: #5F5E5A">A3 / SIDE B · 逐笔签名，断点可续</span>
+  </div>
+
+  <ol aria-label="上链步骤" style="list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px">
+    <sc-for list="{{stepper}}" as="s" hint-placeholder-count="5">
+      <li>
+        <button type="button" onClick="{{s.go}}" aria-current="{{s.current}}" style="min-height: 40px; padding: 0 14px; border-radius: 2px; font-family: var(--mono); font-size: 12px; letter-spacing: .06em; border: 1px solid {{s.bd}}; background: {{s.bg}}; color: {{s.fg}}">{{s.no}} {{s.label}} {{s.mark}}</button>
+      </li>
+    </sc-for>
+  </ol>
+
+  <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 0; border-top: 1px solid rgba(17,17,17,.12); border-left: 1px solid rgba(17,17,17,.12)">
+    <div style="padding: 36px 40px; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+
+      <sc-if value="{{s0}}" hint-placeholder-val="{{ true }}">
+        <div class="dp-in" style="display: flex; flex-direction: column; gap: 20px; flex: 1">
+          <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A">EIP-6963 · 检测到 3 个钱包</div>
+          <h2 style="margin: 0; font-size: 30px; font-weight: 900">选择一个钱包</h2>
+          <div style="border-top: 1px solid #111111">
+            <sc-for list="{{wallets}}" as="w" hint-placeholder-count="3">
+              <button type="button" onClick="{{w.pick}}" class="dp-row" style="width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 0 4px; border: 0; border-bottom: 1px solid rgba(17,17,17,.12); background: transparent; text-align: left">
+                <span style="width: 32px; height: 32px; border: 1px solid rgba(17,17,17,.3); border-radius: 6px"></span>
+                <span style="flex: 1"><span style="display: block; font-size: 16px; font-weight: 700">{{w.name}}</span><span style="display: block; font-family: var(--mono); font-size: 11px; color: #6B6A66">{{w.rdns}}</span></span>
+                <span style="font-family: var(--mono); font-size: 12px">连接 →</span>
+              </button>
+            </sc-for>
+          </div>
+          <p style="margin: 0; font-size: 14px; line-height: 1.7; color: #5F5E5A">没有钱包？也可以下载 zip，到 TapeCode 上传部署。</p>
+          <p style="margin: auto 0 0; font-family: var(--mono); font-size: 11px; color: #6B6A66">本站只请求签名，不接触、不保存私钥。</p>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{s1}}" hint-placeholder-val="{{ false }}">
+        <div class="dp-in" style="display: flex; flex-direction: column; gap: 24px; flex: 1">
+          <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A">已连接 · 0x[前 4]…[后 4]</div>
+          <h2 style="margin: 0; font-size: 30px; font-weight: 900">选择链与目标</h2>
+          <div role="radiogroup" aria-label="链" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+            <sc-for list="{{chains}}" as="c" hint-placeholder-count="3">
+              <button type="button" role="radio" aria-checked="{{c.on}}" onClick="{{c.pick}}" style="min-height: 72px; padding: 12px 16px; border-radius: 2px; text-align: left; border: 1px solid {{c.bd}}; background: {{c.bg}}; color: {{c.fg}}">
+                <span style="display: block; font-size: 16px; font-weight: 900">{{c.full}}</span><span style="display: block; font-family: var(--mono); font-size: 11px; margin-top: 4px; opacity: .75">{{c.note}}</span>
+              </button>
+            </sc-for>
+          </div>
+          <div role="radiogroup" aria-label="目标" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+            <sc-for list="{{targets}}" as="t" hint-placeholder-count="2">
+              <button type="button" role="radio" aria-checked="{{t.on}}" onClick="{{t.pick}}" style="min-height: 72px; padding: 12px 16px; border-radius: 2px; text-align: left; border: 1px solid {{t.bd}}; background: {{t.bg}}; color: {{t.fg}}">
+                <span style="display: block; font-size: 16px; font-weight: 900">{{t.label}}</span><span style="display: block; font-size: 13px; margin-top: 4px; opacity: .8">{{t.desc}}</span>
+              </button>
+            </sc-for>
+          </div>
+          <sc-if value="{{existing}}" hint-placeholder-val="{{ false }}">
+            <label style="display: flex; flex-direction: column; gap: 6px; font-family: var(--mono); font-size: 11px; color: #5F5E5A">容器地址
+              <input type="text" placeholder="0x…" spellcheck="false" style="height: 48px; padding: 0 14px; border: 1px solid rgba(17,17,17,.3); border-radius: 2px; background: #F7F6F3; font-family: var(--mono); font-size: 14px">
+            </label>
+          </sc-if>
+          <button type="button" onClick="{{next}}" style="margin-top: auto; align-self: flex-start; min-height: 48px; padding: 0 24px; border: 0; border-radius: 2px; background: #111111; color: #EFEEEA; font-family: var(--mono); font-size: 12px; letter-spacing: .08em">生成交易计划 →</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{s2}}" hint-placeholder-val="{{ false }}">
+        <div class="dp-in" style="display: flex; flex-direction: column; gap: 20px; flex: 1">
+          <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A">交易计划 · {{chainFull}} · {{targetLabel}}</div>
+          <h2 style="margin: 0; font-size: 30px; font-weight: 900">2 笔交易，4,247,168 gas</h2>
+          <div style="border-top: 1px solid #111111; font-family: var(--mono); font-size: 13px">
+            <div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 70px 130px 90px; gap: 12px; padding: 10px 4px; border-bottom: 1px solid rgba(17,17,17,.12); font-size: 11px; color: #6B6A66"><span>#</span><span>文件</span><span>分块</span><span>预估 Gas</span><span>费用</span></div>
+            <div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 70px 130px 90px; gap: 12px; padding: 14px 4px; border-bottom: 1px solid rgba(17,17,17,.12)"><span style="color: #6B6A66">01</span><span>index.html <span style="color: #6B6A66; font-size: 11px">2,984 B</span></span><span>1</span><span>≈ 721,000</span><span>$[X.XX]</span></div>
+            <div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 70px 130px 90px; gap: 12px; padding: 14px 4px; border-bottom: 1px solid rgba(17,17,17,.12)"><span style="color: #6B6A66">02</span><span>g0.tpk <span style="color: #6B6A66; font-size: 11px">15,964 B</span></span><span>1</span><span>≈ 3,526,000</span><span>$[X.XX]</span></div>
+            <div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 70px 130px 90px; gap: 12px; padding: 14px 4px; font-weight: 600"><span></span><span>合计</span><span>2</span><span>4,247,168</span><span>$[X.XX]</span></div>
+          </div>
+          <p style="margin: 0; font-size: 14px; line-height: 1.7; color: #5F5E5A">交易发往 SiteRegistry 合约。原样部署需要 9 笔，Gas 多 80.2%。</p>
+          <button type="button" onClick="{{next}}" style="margin-top: auto; align-self: flex-start; min-height: 48px; padding: 0 24px; border: 0; border-radius: 2px; background: #111111; color: #EFEEEA; font-family: var(--mono); font-size: 12px; letter-spacing: .08em">开始逐笔签名 ▶</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{s3}}" hint-placeholder-val="{{ false }}">
+        <div class="dp-in" style="display: flex; flex-direction: column; gap: 20px; flex: 1">
+          <div style="display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A"><span>签名进度 · {{chainFull}}</span><span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{sigDot}}"></span>{{sigStatus}}</span></div>
+          <div style="font-stretch: 110%; font-weight: 900; font-size: 80px; line-height: 1">1 <span style="font-size: 36px; color: #6B6A66">/ 2 已确认</span></div>
+          <div style="height: 2px; background: #DEDDD7"><div style="width: 50%; height: 2px; background: #111111"></div></div>
+          <div style="border-top: 1px solid #111111; font-family: var(--mono); font-size: 13px">
+            <div style="display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 16px 4px; border-bottom: 1px solid rgba(17,17,17,.12)">
+              <span>✓</span><span>01 index.html <span style="display: block; font-size: 11px; color: #6B6A66">已确认 · 区块 #[BLOCK]</span></span><a href="#" style="font-size: 12px">0x[tx hash] ↗</a>
+            </div>
+            <sc-if value="{{failOff}}" hint-placeholder-val="{{ true }}">
+              <div style="display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 16px 4px; border-bottom: 1px solid rgba(17,17,17,.12)">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g class="dp-spin"><circle cx="8" cy="8" r="6" fill="none" stroke="#DEDDD7" style="stroke-width: 2"></circle><path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke="#111111" style="stroke-width: 2"></path></g></svg>
+                <span>02 g0.tpk <span style="display: block; font-size: 11px; color: #6B6A66">等待钱包签名…</span></span><span style="font-size: 11px; color: #6B6A66">≈ 3,526,000 gas</span>
+              </div>
+            </sc-if>
+            <sc-if value="{{failOn}}" hint-placeholder-val="{{ false }}">
+              <div role="alert" style="display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 16px 4px; border-bottom: 1px solid rgba(17,17,17,.12); background: #E6E5E0">
+                <span>✕</span>
+                <span>02 g0.tpk <span style="display: block; font-size: 11px; color: #5F5E5A">钱包拒绝了签名 · 已确认的交易保留</span></span>
+                <button type="button" onClick="{{retry}}" style="min-height: 38px; padding: 0 14px; border: 0; border-radius: 2px; background: #111111; color: #EFEEEA; font-family: var(--mono); font-size: 11px">从 02 重试</button>
+              </div>
+            </sc-if>
+          </div>
+          <div style="margin-top: auto; display: flex; gap: 6px">
+            <button type="button" onClick="{{next}}" style="min-height: 46px; padding: 0 20px; border: 0; border-radius: 2px; background: #111111; color: #EFEEEA; font-family: var(--mono); font-size: 12px">模拟：02 确认 →</button>
+            <button type="button" onClick="{{toggleFail}}" style="min-height: 46px; padding: 0 20px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">{{failLabel}}</button>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{s4}}" hint-placeholder-val="{{ false }}">
+        <div class="dp-in" style="display: flex; flex-direction: column; gap: 24px; flex: 1">
+          <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A">2 / 2 已确认</div>
+          <h2 style="margin: 0; font-size: 56px; font-weight: 900; line-height: 1.05">站点已上链。</h2>
+          <div style="display: flex; align-items: center; gap: 12px; padding: 16px 0; border-top: 1px solid #111111; border-bottom: 1px solid rgba(17,17,17,.12)">
+            <code style="flex: 1; font-family: var(--mono); font-size: 20px; font-weight: 600">tape://[名字].tape</code>
+            <button type="button" style="min-height: 38px; padding: 0 14px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 11px">复制</button>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); font-family: var(--mono); font-size: 11px; color: #5F5E5A">
+            <div>实际花费<b style="display: block; margin-top: 6px; font-size: 22px; color: #111111">$[X.XX]</b></div>
+            <div>比原样部署省<b style="display: block; margin-top: 6px; font-size: 22px; color: #111111">$[X.XX]</b></div>
+            <div>交易<b style="display: block; margin-top: 6px; font-size: 22px; color: #111111">2 笔 ↗</b></div>
+          </div>
+          <div style="display: flex; gap: 6px">
+            <button type="button" style="min-height: 46px; padding: 0 20px; border: 0; border-radius: 2px; background: #111111; color: #EFEEEA; font-family: var(--mono); font-size: 12px">分享</button>
+            <button type="button" style="min-height: 46px; padding: 0 20px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">在 TapeKit 中打开</button>
+          </div>
+          <p style="margin: auto 0 0; font-size: 14px; line-height: 1.7; color: #5F5E5A">下次更新选「已有容器」，只重传变更的部分，再省一次。</p>
+        </div>
+      </sc-if>
+    </div>
+
+    <aside aria-label="本次部署" style="padding: 36px 28px; display: flex; flex-direction: column; gap: 22px; border-right: 1px solid rgba(17,17,17,.12); border-bottom: 1px solid rgba(17,17,17,.12)">
+      <svg viewBox="0 0 240 150" aria-hidden="true" style="width: 100%; height: auto">
+        <rect x="1" y="1" width="238" height="148" rx="8" fill="none" stroke="#111111" style="stroke-width: 1.5"></rect>
+        <rect x="20" y="14" width="200" height="92" rx="4" fill="none" stroke="#111111"></rect>
+        <text x="32" y="36" fill="#111111" style="font-family: 'IBM Plex Mono', monospace; font-size: 11px">spa · SIDE B</text>
+        <rect x="60" y="54" width="120" height="40" rx="20" fill="none" stroke="#111111"></rect>
+        <g class="{{reelClass}}"><circle cx="84" cy="74" r="11" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="83" y="64" width="2" height="5" fill="#111111"></rect><rect x="83" y="64" width="2" height="5" fill="#111111" transform="rotate(120 84 74)"></rect><rect x="83" y="64" width="2" height="5" fill="#111111" transform="rotate(240 84 74)"></rect></g>
+        <g class="{{reelClass}}"><circle cx="156" cy="74" r="11" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="155" y="64" width="2" height="5" fill="#111111"></rect><rect x="155" y="64" width="2" height="5" fill="#111111" transform="rotate(120 156 74)"></rect><rect x="155" y="64" width="2" height="5" fill="#111111" transform="rotate(240 156 74)"></rect></g>
+        <path d="M60 149 L72 120 H168 L180 149" fill="none" stroke="#111111"></path>
+      </svg>
+      <dl style="margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; font-family: var(--mono); font-size: 12px">
+        <dt style="color: #6B6A66">产物</dt><dd style="margin: 0; text-align: right">2 个文件 · 18.95 KB</dd>
+        <dt style="color: #6B6A66">链</dt><dd style="margin: 0; text-align: right">{{chainFull}}</dd>
+        <dt style="color: #6B6A66">目标</dt><dd style="margin: 0; text-align: right">{{targetLabel}}</dd>
+        <dt style="color: #6B6A66">Gas</dt><dd style="margin: 0; text-align: right">4,247,168</dd>
+        <dt style="color: #6B6A66">费用</dt><dd style="margin: 0; text-align: right">≈ $[X.XX]</dd>
+        <dt style="color: #6B6A66">签名</dt><dd style="margin: 0; text-align: right; font-weight: 600">{{sigCount}}</dd>
+      </dl>
+      <p style="margin: auto 0 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">交易发往 SiteRegistry。私钥只在你的钱包里。</p>
+      <button type="button" onClick="{{back}}" style="min-height: 44px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">← 上一步</button>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { step: 0, chain: 'bnb', target: 'new', fail: false };
+  }
+  renderVals() {
+    const s = this.state;
+    const INK = '#111111', BG = '#EFEEEA', LINE = 'rgba(17,17,17,.24)';
+    const seg = (on) => ({ bg: on ? INK : 'transparent', fg: on ? BG : INK, bd: on ? INK : LINE });
+    const labels = ['连接钱包', '链与目标', '交易计划', '逐笔签名', '完成'];
+    const stepper = labels.map((label, i) => {
+      const done = i < s.step, cur = i === s.step;
+      return { no: '0' + (i + 1), label, current: cur ? 'step' : undefined, go: () => this.setState({ step: i, fail: false }),
+        ...seg(cur), fg: cur ? BG : done ? INK : '#6B6A66', mark: done ? '✓' : '' };
+    });
+    const chainDefs = [
+      { id: 'bnb', full: 'BNB Smart Chain', note: 'L1' },
+      { id: 'xlayer', full: 'X Layer', note: 'L2 · 含 L1 数据费' },
+      { id: 'base', full: 'Base', note: 'L2 · 含 L1 数据费' },
+    ];
+    const chains = chainDefs.map((c) => { const on = c.id === s.chain; return { ...c, on, pick: () => this.setState({ chain: c.id }), ...seg(on) }; });
+    const targets = [
+      { id: 'new', label: '新容器', desc: '首次部署，上传全部 2 个文件' },
+      { id: 'existing', label: '已有容器', desc: '自动 diff，只传变更的文件' },
+    ].map((t) => { const on = t.id === s.target; return { ...t, on, pick: () => this.setState({ target: t.id }), ...seg(on) }; });
+    const wallets = [
+      { name: '[钱包 1]', rdns: '[rdns.wallet-1]' },
+      { name: '[钱包 2]', rdns: '[rdns.wallet-2]' },
+      { name: '[钱包 3]', rdns: '[rdns.wallet-3]' },
+    ].map((w) => ({ ...w, pick: () => this.setState({ step: 1 }) }));
+    const signed = s.step >= 4 ? 2 : s.step === 3 ? 1 : 0;
+    return {
+      stepper, chains, targets, wallets,
+      s0: s.step === 0, s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4,
+      existing: s.target === 'existing',
+      chainFull: chainDefs.find((c) => c.id === s.chain).full,
+      targetLabel: s.target === 'new' ? '新容器' : '已有容器 · diff',
+      failOn: s.fail, failOff: !s.fail,
+      failLabel: s.fail ? '恢复正常' : '模拟：02 被拒绝',
+      sigStatus: s.fail ? '已暂停' : '签名中',
+      sigDot: s.fail ? '#6B6A66' : '#E0501B',
+      sigCount: signed + ' / 2',
+      reelClass: s.step === 3 && !s.fail ? 'dp-spin' : 'dp-spin-slow',
+      next: () => this.setState({ step: Math.min(4, s.step + 1), fail: false }),
+      back: () => this.setState({ step: Math.max(0, s.step - 1), fail: false }),
+      toggleFail: () => this.setState({ fail: !s.fail }),
+      retry: () => this.setState({ fail: false }),
+    };
+  }
+}
+</script>
+</body>
+</html>
