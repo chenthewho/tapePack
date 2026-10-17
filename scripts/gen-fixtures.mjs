@@ -169,11 +169,11 @@ h2{border-bottom:1px solid #eee;padding-bottom:8px}code{background:#eef;padding:
   const toc = pages.map((p, i) => `<a href="${i}.html">${p}</a><br>`).join('');
   for (let i = 0; i < pages.length; i++) {
     const body = Array.from({ length: 24 }, (_, k) => `<h3>${pages[i]} · ${k + 1}</h3><p>这一节讲述 ${pages[i]} 的第 ${k + 1} 个要点：${'内容说明文字。'.repeat(6 + (k % 5))}</p><pre><code>$ tapepack demo --step ${k}</code></pre>`).join('\n');
-    wt('docs', `${i}.html`, `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${pages[i]} · tapePack 文档</title>
-<link rel="stylesheet" href="assets/doc.css"></head><body><nav><b>tapePack 文档</b><br><br>${toc}</nav>
+    wt('docs', `${i}.html`, `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${pages[i]} · TapePack 文档</title>
+<link rel="stylesheet" href="assets/doc.css"></head><body><nav><b>TapePack 文档</b><br><br>${toc}</nav>
 <main><h2>${pages[i]}</h2>${body}<p><a href="${Math.min(i + 1, pages.length - 1)}.html">下一页 →</a></p></main></body></html>`);
   }
-  wt('docs', 'index.html', `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>tapePack 文档</title><link rel="stylesheet" href="assets/doc.css"></head><body><nav><b>tapePack 文档</b><br><br>${toc}</nav><main><h2>欢迎使用</h2><p>从左侧开始阅读。<a href="0.html">快速开始 →</a></p></main></body></html>`);
+  wt('docs', 'index.html', `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>TapePack 文档</title><link rel="stylesheet" href="assets/doc.css"></head><body><nav><b>TapePack 文档</b><br><br>${toc}</nav><main><h2>欢迎使用</h2><p>从左侧开始阅读。<a href="0.html">快速开始 →</a></p></main></body></html>`);
   // 未引用垃圾大户
   for (const junk of ['README.md', 'CONTRIBUTING.md', 'CHANGELOG.md']) wt('docs', junk, `# ${junk}\n` + '工程文档占位行。\n'.repeat(120));
   wt('docs', 'design/copy.zh.txt', '全部文案母版。'.repeat(300));

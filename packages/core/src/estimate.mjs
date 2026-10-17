@@ -109,7 +109,7 @@ export async function fetchL1FeeWei(chain, callDataHex, fetchImpl = fetch) {
 /**
  * L1 数据费费率探针（仅 L2）。
  * Base（Ecotone+）按 fastLZ 压缩后大小计费：重复样本 24KB 实测 1.3e-8 ETH，随机样本 5.8e-7 ETH，
- * 相差 ~43 倍——不能用重复样本，也不能用逐字节费率。tapePack 产物是 gzip（近随机、不可压缩），
+ * 相差 ~43 倍——不能用重复样本，也不能用逐字节费率。TapePack 产物是 gzip（近随机、不可压缩），
  * 因此用两个**随机**尺寸样本解出 {固定开销, 每字节费率} 的线性模型；随机样本实测线性度良好
  * （4KB/24KB 每字节费率一致）。要精确值可对真实 calldata 直接 fetchL1FeeWei（注意部分节点对
  * 大 eth_call 会 panic，publicnode 实测如此）。

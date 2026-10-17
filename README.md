@@ -1,9 +1,9 @@
-# tapePack
+# TapePack
 
 DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自解压产物，直接降低上链 Gas——**压缩比 ≈ 省钱比**（实测 ~228 gas/字节，成本与字节数线性）。
 
 - 方案：[PROPOSAL.md](PROPOSAL.md) · Phase 0 验证报告：[PHASE0-REPORT.md](PHASE0-REPORT.md)（GO） · TapeCode 对接：[docs/TAPECODE.md](docs/TAPECODE.md)
-- 原理：网站逐字节存于 SiteRegistry（24KB 分块合约代码），现有外壳无解码约定 → tapePack 产物 = 极小 loader（原生 `DecompressionStream` 解压）+ gzip 档案（`.tpk`），在**未修改**的 TapeKit 内核/查看器/SW 网关下直接运行。
+- 原理：网站逐字节存于 SiteRegistry（24KB 分块合约代码），现有外壳无解码约定 → TapePack 产物 = 极小 loader（原生 `DecompressionStream` 解压）+ gzip 档案（`.tpk`），在**未修改**的 TapeKit 内核/查看器/SW 网关下直接运行。
 - 支持链：BNB Smart Chain / X Layer / Base（同源合约，费用模型按链区分，含 L2 L1 数据费）。
 
 ## 快速开始

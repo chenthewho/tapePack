@@ -1,4 +1,4 @@
-# tapePack — DeWEB 链上前端压缩工具方案
+# TapePack — DeWEB 链上前端压缩工具方案
 
 > 版本：v0.1（2026-10-16）
 > 定位：为 TapeOut DeWEB 生态提供「网站在线压缩 + MCP 工具调用」的前端压缩工具，直接降低前端上链 Gas 费用，让更复杂的 DeWEB 应用可负担。
@@ -47,7 +47,7 @@ gas ≈ bytes × (200 代码存储 + ~16 calldata) + chunks × 32K(创建) + cal
 ### 1.4 机会窗口
 
 - SPEC v0.2 和现有内核（TapeKit）、查看器、扩展、SW 网关**均无任何压缩/解码约定**；TAPs 提案库（TAP-01~13）中也没有压缩相关提案。
-- 这意味着：a) 现在做一个"站点自解压"工具可立即落地，不依赖协议改动；b) 未来可向 TAPs 提"原生压缩编码"标准提案（见 §9 Phase 4），tapePack 格式可平滑迁移。
+- 这意味着：a) 现在做一个"站点自解压"工具可立即落地，不依赖协议改动；b) 未来可向 TAPs 提"原生压缩编码"标准提案（见 §9 Phase 4），TapePack 格式可平滑迁移。
 
 ---
 
@@ -79,7 +79,7 @@ gas ≈ bytes × (200 代码存储 + ~16 calldata) + chunks × 32K(创建) + cal
 规范没有解码约定、shell 只做"原样字节 + SHA-256 校验 + contentType 服务"。因此**解压必须发生在站点自己的代码里**——即"loader + 压缩档案"模式：入口 `index.html` 是一个极小的加载器，真实站点全部内容打进一个压缩档案文件，运行时解压还原。
 
 ```
-上链前（原始站点）                    上链后（tapePack 产物）
+上链前（原始站点）                    上链后（TapePack 产物）
 ├─ index.html        2 KB            ├─ index.html   ~3 KB   ← 极小 loader（明文、手工精简）
 ├─ assets/app.js   1.8 MB    ──►     ├─ g0.tpk      ~380 KB  ← 文本资产组（zopfli-gzip 单流压缩）
 ├─ assets/app.css  250 KB            ├─ g1.tpk      ~330 KB  ← 已压缩资产组（stored，不再二次压缩）
@@ -170,7 +170,7 @@ tapePack/
 |---|---|---|
 | `tapepack_compress` | 站点目录/zip 路径（本地）或 zip 数据；options（preset 等） | 产物路径、前后体积、报告 JSON |
 | `tapepack_estimate` | 站点输入或体积摘要 | 三档预估（原始/minify/全压缩）gas+USD |
-| `tapepack_inspect` | 链上站点名或容器地址 | 文件清单、体积、是否 tapePack 格式、可优化空间 |
+| `tapepack_inspect` | 链上站点名或容器地址 | 文件清单、体积、是否 TapePack 格式、可优化空间 |
 | `tapepack_deploy_plan` | 产物目录 + 目标容器 | 精确调用序列 JSON（合约、calldata、gas 预估）——交由持有密钥的一方执行 |
 | `tapepack_diff` | 产物 vs 链上现状 | 最小增量重传方案 |
 
@@ -206,7 +206,7 @@ tapepack diff ./tp-dist --site <name>          # 增量方案
 |---|---|---|---|---|
 | 直接上链（已 minify） | 2.85 MB | 627M | ≈ $37.6 | ≈ $376 |
 | 仅 L1 资产级优化 | ~1.9 MB | 418M | ≈ $25 | ≈ $251 |
-| **tapePack 均衡档**（文本组 zopfli ~380KB + 图片优化 240KB + 字体子集 90KB + loader 3KB） | **~0.71 MB** | **157M** | **≈ $9.4（-75%）** | **≈ $94（-75%）** |
+| **TapePack 均衡档**（文本组 zopfli ~380KB + 图片优化 240KB + 字体子集 90KB + loader 3KB） | **~0.71 MB** | **157M** | **≈ $9.4（-75%）** | **≈ $94（-75%）** |
 
 同等预算下可上链的应用复杂度 ×4。文本类资产单独看可达 5~7×（zopfli 跨文件单流 + minify + 合并的叠加效应）。
 
@@ -242,7 +242,7 @@ tapepack diff ./tp-dist --site <name>          # 增量方案
 | 解压炸弹 / 恶意 zip（工具自身安全） | 在线站 / MCP 被打爆 | 展开后总量硬上限（如 64MB）、压缩比异常拒绝、zip-slip 路径穿越防护、MCP 输入路径白名单 |
 | DecompressionStream 兼容性 | 极老浏览器 | 2023 起全主流支持，作为明确 baseline 写入文档 |
 | WASM 客户端性能（超大站点） | 在线压缩超时 | 分 Worker 流水线 + 进度；CLI/服务端模式兜底 |
-| 生态演进（未来 TAP 原生压缩） | tapePack loader 模式被原生方案取代 | 这是好事：tapePack 增加 `--native` 输出模式即可平滑切换，压缩内核与报告体系全部复用 |
+| 生态演进（未来 TAP 原生压缩） | TapePack loader 模式被原生方案取代 | 这是好事：TapePack 增加 `--native` 输出模式即可平滑切换，压缩内核与报告体系全部复用 |
 
 ---
 
@@ -266,7 +266,7 @@ tapepack diff ./tp-dist --site <name>          # 增量方案
 
 **Phase 4 — 生态推进（持续）**
 - 增量 diff 部署打磨；
-- 向 TAPs 仓库提 **"On-Chain Website File Compression"** 提案（先开 Idea issue，按 TAP-01 流程）：`putFile` 增加 `contentEncoding` 字段或 contentType 参数约定，内核校验 SHA-256 后、服务前解压——通过后全生态原生受益，tapePack 切换 `--native` 模式零成本迁移；
+- 向 TAPs 仓库提 **"On-Chain Website File Compression"** 提案（先开 Idea issue，按 TAP-01 流程）：`putFile` 增加 `contentEncoding` 字段或 contentType 参数约定，内核校验 SHA-256 后、服务前解压——通过后全生态原生受益，TapePack 切换 `--native` 模式零成本迁移；
 - 与 HashPort / TapeCode 探讨集成进各自部署流水线。
 
 ---
@@ -277,7 +277,7 @@ tapepack diff ./tp-dist --site <name>          # 增量方案
 2. **有损图片转码**默认关闭、质量参数默认值——需与 TapeCode 生成应用的图片使用习惯对齐；
 3. **MCP 是否内置 `deploy` 执行**（带密钥）还是只出 plan——v1 倾向只出 plan；
 4. 在线站是否以 DeWEB 形式自身上链（自证闭环叙事好，但 WASM 依赖体积大，可能违反 100% on-chain 徽标）——v1 先普通静态托管；
-5. 项目开源协议（建议 MIT）与命名（tapePack / tpk 格式名）确认。
+5. 项目开源协议（建议 MIT）与命名（TapePack / tpk 格式名）确认。
 
 ---
 

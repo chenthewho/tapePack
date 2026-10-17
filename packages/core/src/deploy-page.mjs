@@ -17,7 +17,7 @@ import { SELECTORS } from './deploy-plan.mjs';
 const PAGE = `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>tapePack 部署</title>
+<title>TapePack 部署</title>
 <style>
 body{font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:880px;margin:32px auto;padding:0 16px;color:#111}
 .mono{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all}
@@ -30,8 +30,8 @@ button{font-size:15px;padding:9px 18px;margin:6px 10px 6px 0}
 h2{font-size:17px;margin-top:26px}
 .st-done{color:#0a7a2f}.st-fail{color:#b3261e}.st-wait{color:#333}
 </style></head><body>
-<h1>tapePack 上链部署</h1>
-<div class="note">本页由 tapePack 生成：<b>站点文件已内嵌</b>，容器地址与链在下方填写。所有交易由浏览器钱包签名，本页不接触私钥。每笔完成进度记入 localStorage，中断可续。</div>
+<h1>TapePack 上链部署</h1>
+<div class="note">本页由 TapePack 生成：<b>站点文件已内嵌</b>，容器地址与链在下方填写。所有交易由浏览器钱包签名，本页不接触私钥。每笔完成进度记入 localStorage，中断可续。</div>
 
 <h2>参数</h2>
 <table>
@@ -248,7 +248,7 @@ export function generateDeployPage(outDir, { container = '', chainKey = 'xlayer'
     .replace('__CHAINS__', JSON.stringify(chains))
     .replace('__CHUNK__', String(CHUNK_MAX))
     .replace('__SEL__', JSON.stringify({ putFile: SELECTORS.putFile, appendChunk: SELECTORS.appendChunk, setFallback: SELECTORS.setFallback }));
-  html = html.replace(/<title>tapePack 部署<\/title>/, `<title>tapePack 部署${siteName ? ' · ' + siteName : ''}</title>`);
+  html = html.replace(/<title>TapePack 部署<\/title>/, `<title>TapePack 部署${siteName ? ' · ' + siteName : ''}</title>`);
   html = html.replace('placeholder="0x…（持有该容器的钱包稍后签名）"', `placeholder="0x…（持有该容器的钱包稍后签名）" value="${container}"`);
   if (siteName) html = html.replace('placeholder="如 1.2.344（仅展示用）"', `value="${siteName}"`);
 

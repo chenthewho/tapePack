@@ -1,4 +1,4 @@
-// .tpk 档案格式（v1）——tapePack 的自描述站点容器。
+// .tpk 档案格式（v1）——TapePack 的自描述站点容器。
 //
 //   文件 = [magic "TPK1" 4B][u16 version=1][u16 entryCount][entry × N][data 区]
 //   entry = [u16 pathLen][path UTF-8][u32 offset][u32 length]   （offset 相对 data 区起点，大端）

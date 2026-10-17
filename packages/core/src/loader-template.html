@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- tapePack loader（上链为 index.html）：只含极小引导段——取档案、解压、解析 TPK1，
+<!-- TapePack loader（上链为 index.html）：只含极小引导段——取档案、解压、解析 TPK1，
      然后执行档案内的 .tpk-boot.js（模板下方的渲染段，打包时被移入 gzip 档案）完成渲染。
      这样渲染逻辑享受 gzip 压缩，index.html 本体压到 ~2KB。
      运行环境：tape:// 预览沙盒（CSP 允许 blob:/unsafe-inline）与 SW 网关真域名两种外壳。 -->
@@ -30,7 +30,7 @@
 
   function gunzip(u8) {
     if (typeof DecompressionStream !== 'function') {
-      fail('当前浏览器不支持 DecompressionStream，无法打开 tapePack 站点。', 'This browser lacks DecompressionStream support.');
+      fail('当前浏览器不支持 DecompressionStream，无法打开 TapePack 站点。', 'This browser lacks DecompressionStream support.');
       throw new Error('no DecompressionStream');
     }
     return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()

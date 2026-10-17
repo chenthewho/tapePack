@@ -144,7 +144,7 @@ export async function renderEntries(template, files, groups, opts = {}) {
   const html = await renderLoaderHtml(template, files, groups, opts);
   const pages = files.filter((f) => /\.html?$/i.test(f.path)).map((f) => f.path);
   if (!(opts.pages ?? pages.length > 1)) return [{ path: 'index.html', text: html }];
-  if (files.some((f) => f.path === LOADER_JS)) throw new Error(`站点自带 ${LOADER_JS}，与 tapePack 引导脚本重名`);
+  if (files.some((f) => f.path === LOADER_JS)) throw new Error(`站点自带 ${LOADER_JS}，与 TapePack 引导脚本重名`);
   const m = html.match(/<script>([\s\S]*?)<\/script>/);
   const td = new TextDecoder();
   const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

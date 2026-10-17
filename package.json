@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
-  "description": "tapePack — DeWEB 链上前端压缩工具（Phase 0 spike）",
+  "description": "TapePack — DeWEB 链上前端压缩工具（Phase 0 spike）",
   "workspaces": [
     "packages/*"
   ],

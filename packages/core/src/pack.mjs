@@ -1,4 +1,4 @@
-// tapePack 打包器（Node 侧）：静态站点目录 → 上链产物（loader + .tpk 档案组）+ 报告。
+// TapePack 打包器（Node 侧）：静态站点目录 → 上链产物（loader + .tpk 档案组）+ 报告。
 // 流程：读取 → L1 资产优化（optimize.mjs，永不变大）→ 分组装配（assemble.mjs，与 web 端共用）。
 // 浏览器端同款流程见 packages/web/src/pipeline.js。
 
@@ -33,7 +33,7 @@ export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } =
   return out;
 }
 
-/** 输入是否是 tapePack 产物（含 loader 与 .tpk）——避免二次打包 */
+/** 输入是否是 TapePack 产物（含 loader 与 .tpk）——避免二次打包 */
 export function isTapePackOutput(files) {
   const names = new Set(files.map((f) => f.path));
   return [...names].some((n) => n.endsWith('.tpk')) && names.has('index.html');
@@ -51,7 +51,7 @@ export async function pack(siteDir, outDir, opts = {}) {
   fs.mkdirSync(outDir, { recursive: true });
 
   const rawFiles = readSite(siteDir);
-  if (isTapePackOutput(rawFiles)) throw new Error('input looks like a tapePack output already');
+  if (isTapePackOutput(rawFiles)) throw new Error('input looks like a TapePack output already');
 
   // —— 引用图剪枝（默认开，--no-prune 关闭）：README、孤儿资源、源码目录等不上链 ——
   let pruned = [];

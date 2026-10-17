@@ -1,4 +1,4 @@
-# tapePack 分类型站点基准报告
+# TapePack 分类型站点基准报告
 
 > 2026-10-17 · balanced 预设（无损）为默认；media-lossy 为 max+WebP 有损对照。
 > 复现：`node scripts/gen-fixtures.mjs && node scripts/benchmark.mjs`，预览 `npm run sim` 后开 `http://127.0.0.1:8124/preview.html?site=<名>`。
@@ -80,4 +80,4 @@ loader 原为单个 ~7.7KB 的未压缩 index.html。现拆为两段：
 
 ## 结论
 
-tapePack 对「文本为主 + 常规图片」的站点（DeWEB 上绝大多数 TapeCode 生成应用）可稳定拿到 **50%~90% 的上链费用节省**；对高熵 wasm 型工具站不产生体积收益但保证平台合规（分片/分卷）。建议 Web UI 默认 balanced，引导用户在含照片时开启 max 档。
+TapePack 对「文本为主 + 常规图片」的站点（DeWEB 上绝大多数 TapeCode 生成应用）可稳定拿到 **50%~90% 的上链费用节省**；对高熵 wasm 型工具站不产生体积收益但保证平台合规（分片/分卷）。建议 Web UI 默认 balanced，引导用户在含照片时开启 max 档。

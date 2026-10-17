@@ -1,4 +1,4 @@
-// 部署计划生成：把 tapePack 产物编码成 SiteRegistry 调用序列（calldata）。
+// 部署计划生成：把 TapePack 产物编码成 SiteRegistry 调用序列（calldata）。
 // 与钱包解耦：这里只产出计划 JSON，签名与发送由调用方（web 钱包 / CLI keyfile / MCP 客户端）执行。
 //
 // SiteRegistry 写接口（tape:// SPEC v0.2）：
@@ -30,7 +30,7 @@ const sha256Hex = (u8) => '0x' + createHash('sha256').update(u8).digest('hex');
 
 /**
  * 生成部署计划。
- * @param {{path:string, bytes:Uint8Array, contentType?:string}[]} outputs tapePack 产物
+ * @param {{path:string, bytes:Uint8Array, contentType?:string}[]} outputs TapePack 产物
  * @param {string} container 容器地址（ERC-6551 账户）
  * @param {{fallback?: string, remove?: string[], registry?: string}} [opts] fallback 路径、要清理的旧路径、
  *   registry = 目标链 SiteRegistry 地址（交易的 to；不是容器——发到容器会回滚）

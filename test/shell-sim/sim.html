@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>tapePack shell 模拟器</title>
+<title>TapePack shell 模拟器</title>
 <style>
   body { font: 14px/1.6 -apple-system, "PingFang SC", sans-serif; margin: 20px; color: #111; }
   iframe { width: 820px; height: 420px; border: 1px solid #ccc; display: block; margin-bottom: 12px; }
@@ -13,7 +13,7 @@
 </style>
 </head>
 <body>
-<h2>tapePack Phase 0 · 预览沙盒模拟（复用 TapeKit frame.html，CSP 一字未改）</h2>
+<h2>TapePack Phase 0 · 预览沙盒模拟（复用 TapeKit frame.html，CSP 一字未改）</h2>
 <iframe id="f" sandbox="allow-scripts" src="/viewer/frame.html"></iframe>
 <div id="summary" class="wait">等待站点结果…</div>
 <table id="rows"></table>
@@ -42,7 +42,7 @@ const CHECKS = [
   ['cssBg',       (v) => v === true],           // CSS url() → blob
   ['svgLoaded',   (v) => v === 12],             // SVG 图片
   ['pngLoaded',   (v) => v === 1],              // PNG 图片（存储组）
-  ['title',       (v) => v === 'tapePack fixture'],
+  ['title',       (v) => v === 'TapePack fixture'],
   ['storage',     (v) => v === 'blocked'],      // 沙盒隔离仍成立
   ['parent',      (v) => v === 'blocked'],
 ];

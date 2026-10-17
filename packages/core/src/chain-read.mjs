@@ -43,7 +43,7 @@ export async function inspectSite(input, opts = {}) {
 }
 
 /**
- * 增量更新计划：本地 tapePack 产物 vs 链上现状。
+ * 增量更新计划：本地 TapePack 产物 vs 链上现状。
  * 返回 { same, changed, added, removed, plan }——plan 只含需要上链的调用（putFile/appendChunk/removeFile）。
  */
 export async function diffSite(localOutputs, siteInput, opts = {}) {

@@ -1,10 +1,10 @@
-// @tapepack/mcp —— tapePack 的 MCP Server（stdio）。
+// @tapepack/mcp —— TapePack 的 MCP Server（stdio）。
 // 面向 AI 构建器（TapeCode 等）：在「生成 → 压缩 → 上链」流水线中调用。
 // 只读链 + 本地文件处理；不持有密钥，部署仅产出计划（签名交给持有者侧）。
 //
 //   npx tapepack-mcp            # stdio
 // 工具：
-//   tapepack_compress  压缩站点目录 → tapePack 产物 + 报告
+//   tapepack_compress  压缩站点目录 → TapePack 产物 + 报告
 //   tapepack_estimate  多链费用估算（BNB / X Layer / Base）
 //   tapepack_inspect   盘点链上站点（名字 / 容器地址 / #ID@编号）
 //   tapepack_diff      本地产物 vs 链上现状 → 最小增量更新计划
@@ -33,8 +33,8 @@ const safeDir = (d, what = 'dir') => {
 };
 
 server.registerTool('tapepack_compress', {
-  title: 'tapePack 压缩',
-  description: '把静态站点目录压缩为 tapePack 产物（loader + .tpk 档案），返回体积/费用报告。preset: fast|balanced|max（默认 balanced；max 含有损图片，需显式 lossyWebp）。',
+  title: 'TapePack 压缩',
+  description: '把静态站点目录压缩为 TapePack 产物（loader + .tpk 档案），返回体积/费用报告。preset: fast|balanced|max（默认 balanced；max 含有损图片，需显式 lossyWebp）。',
   inputSchema: { inputDir: z.string().describe('源站点目录（须含 index.html）'), outDir: z.string().describe('产物输出目录'), preset: z.enum(['fast', 'balanced', 'max']).optional(), single: z.boolean().optional().describe('单文件内嵌模式：只产出一个 index.html'), lossyWebp: z.boolean().optional().describe('允许 png/jpg 转 WebP（有损）'), prune: z.boolean().optional().describe('剔除未被引用的文件（README、孤儿资源等；默认 true）') },
 }, async ({ inputDir, outDir, preset, single, lossyWebp, prune }) => {
   try {
@@ -47,7 +47,7 @@ server.registerTool('tapepack_compress', {
 
 server.registerTool('tapepack_estimate', {
   title: '多链上链费用估算',
-  description: '估算目录（源站点或 tapePack 产物）在 BNB / X Layer / Base 三链的上链费用。gasPrice 与 L2 L1 数据费实时查链；币价可用 nativeUsd 覆盖（默认内置快照）。',
+  description: '估算目录（源站点或 TapePack 产物）在 BNB / X Layer / Base 三链的上链费用。gasPrice 与 L2 L1 数据费实时查链；币价可用 nativeUsd 覆盖（默认内置快照）。',
   inputSchema: { dir: z.string(), chains: z.array(z.enum(['bnb', 'xlayer', 'base'])).optional(), nativeUsd: z.record(z.string(), z.number()).optional() },
 }, async ({ dir, chains, nativeUsd }) => {
   try {
@@ -76,7 +76,7 @@ server.registerTool('tapepack_inspect', {
 
 server.registerTool('tapepack_diff', {
   title: '增量更新计划',
-  description: '对比本地 tapePack 产物与链上站点现状，产出最小上链更新集（putFile/appendChunk/removeFile 调用序列）。plan.calls 里的 data 为可直接发送的 calldata（to = 该链 SiteRegistry 地址，不是容器；容器在 calldata 第一个参数）。部署建议：若未做过 fallback，附 setFallback index.html。',
+  description: '对比本地 TapePack 产物与链上站点现状，产出最小上链更新集（putFile/appendChunk/removeFile 调用序列）。plan.calls 里的 data 为可直接发送的 calldata（to = 该链 SiteRegistry 地址，不是容器；容器在 calldata 第一个参数）。部署建议：若未做过 fallback，附 setFallback index.html。',
   inputSchema: { outDir: z.string(), site: z.string() },
 }, async ({ outDir, site }) => {
   try {

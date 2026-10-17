@@ -1,7 +1,7 @@
 # E2E 上链操作手册（X Layer）
 
-> 目标：把 tapePack 测试站点真实部署到 X Layer 容器，解锁浏览器扩展 / SW 网关真机回归。
-> 全程钱包签名，tapePack 不接触私钥。预计总费用 < 0.001 OKB（gas 0.02 gwei 量级）。
+> 目标：把 TapePack 测试站点真实部署到 X Layer 容器，解锁浏览器扩展 / SW 网关真机回归。
+> 全程钱包签名，TapePack 不接触私钥。预计总费用 < 0.001 OKB（gas 0.02 gwei 量级）。
 
 ## 你需要准备
 

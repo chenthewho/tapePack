@@ -1,4 +1,4 @@
-# tapePack × TapeCode 对接
+# TapePack × TapeCode 对接
 
 > 2026-10-17。TapeCode 行为取自 tapecode.ai 线上前端（`assets/main-BCipVmD3.js`）的只读分析，以实际代码为准。
 
@@ -11,9 +11,9 @@
 | `/u/<电路ID>` | 打开某个电路的个人主页 | 不能 |
 | `message` 事件 | 只接受**同源**消息（`tape-eth-req` / `tape-state`，给内嵌预览用） | 不能：跨站消息被忽略 |
 
-结论：**目前没有跨站把文件交给 TapeCode 的入口**，「一键带文件跳转」需要 TapeCode 增加一个接收端（见下文协议）。在此之前，tapePack 网页版的「去 TapeCode 上链」按钮做两步：下载 zip + 新标签打开 tapecode.ai，用户在首页选这个 zip 导入。
+结论：**目前没有跨站把文件交给 TapeCode 的入口**，「一键带文件跳转」需要 TapeCode 增加一个接收端（见下文协议）。在此之前，TapePack 网页版的「去 TapeCode 上链」按钮做两步：下载 zip + 新标签打开 tapecode.ai，用户在首页选这个 zip 导入。
 
-## zip 目录约定（tapePack 产物 → TapeCode 导入）
+## zip 目录约定（TapePack 产物 → TapeCode 导入）
 
 TapeCode 解 zip 的规则：
 
@@ -22,7 +22,7 @@ TapeCode 解 zip 的规则：
 3. 丢弃任何一段以 `.` 开头或等于 `node_modules` 的路径；
 4. 项目名 = zip 文件名去掉 `.zip`。
 
-tapePack 产物 zip 据此约定：
+TapePack 产物 zip 据此约定：
 
 ```
 <站点名>-tapepack.zip          ← 文件名即 TapeCode 项目名
@@ -43,7 +43,7 @@ tapePack 产物 zip 据此约定：
 零上传、纯浏览器、两边各几十行：
 
 ```
-tapePack                                   TapeCode（新标签）
+TapePack                                   TapeCode（新标签）
   w = window.open('https://tapecode.ai/?import=tapepack')
                                      ←──  opener.postMessage({ type: 'tapecode-import-ready' }, '*')
   校验 event.source === w
@@ -51,13 +51,13 @@ tapePack                                   TapeCode（新标签）
                 'https://tapecode.ai', [各 bytes.buffer])   ──→
                                           校验 event.origin 在白名单（如 https://tapepack.xxx）
                                           与 ?import=tapepack 匹配；按上面 zip 约定落地为项目；
-                                          弹确认「来自 tapePack 的项目 <name>，N 个文件」
+                                          弹确认「来自 TapePack 的项目 <name>，N 个文件」
                                      ←──  opener.postMessage({ type: 'tapecode-import-done', project }, origin)
 ```
 
 要点：
 
-- 文件经 `postMessage` 的 transferable 直接传 ArrayBuffer，不经过任何服务器（与 tapePack「零上传」一致）。
+- 文件经 `postMessage` 的 transferable 直接传 ArrayBuffer，不经过任何服务器（与 TapePack「零上传」一致）。
 - TapeCode 端必须校验 `event.origin` 白名单，并让用户确认后再落地，防止任意网站往用户浏览器里塞项目。
 - 不用 `?import=<文件网址>`：那需要把产物先传到某个服务器并开 CORS，违背零上传。
-- TapeCode 也可直接内置 tapePack（MCP / `@tapepack/core` 的 `assemble.mjs` 无 Node 依赖），在「上传到链上」前自动压缩，这是体验最好的形态。
+- TapeCode 也可直接内置 TapePack（MCP / `@tapepack/core` 的 `assemble.mjs` 无 Node 依赖），在「上传到链上」前自动压缩，这是体验最好的形态。

@@ -1,7 +1,7 @@
 // Phase 0 本地外壳模拟服务器：
 //   /sim.html              模拟查看器（沙盒 iframe + hp-need 协议，复用未修改的参考 frame.html）
 //   /viewer/frame.html     TapeKit 参考沙盒渲染页（reference/，勿改）
-//   /site/*                tapePack 产物（真实模式直开用）
+//   /site/*                TapePack 产物（真实模式直开用）
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
