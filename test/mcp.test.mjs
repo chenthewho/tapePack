@@ -56,3 +56,40 @@ test('tapepack_inspect：读真实链上站点（网络可用时）', async () =
     }
   });
 });
+
+test('tapepack_compress 增量：baseDir 为上次产物时只打变化文件（mode=delta）', async () => {
+  const out1 = path.join(root, 'test/out-mcp-v1'), out2 = path.join(root, 'test/out-mcp-v2');
+  const src2 = path.join(root, 'test/out-mcp-src2');
+  fs.rmSync(src2, { recursive: true, force: true });
+  fs.cpSync(path.join(root, 'test/fixture-site'), src2, { recursive: true });
+  fs.appendFileSync(path.join(src2, 'page2.html'), '\n<p>mcp incremental</p>\n');
+  await withClient(async (client) => {
+    parse(await client.callTool({ name: 'tapepack_compress', arguments: { inputDir: path.join(root, 'test/fixture-site'), outDir: out1, preset: 'fast' } }));
+    const r = parse(await client.callTool({ name: 'tapepack_compress', arguments: { inputDir: src2, outDir: out2, preset: 'fast', baseDir: out1 } }));
+    assert.equal(r.incremental.mode, 'delta');
+    assert.deepEqual(r.incremental.changed, ['page2.html']);
+  });
+  for (const d of [out1, out2, src2]) fs.rmSync(d, { recursive: true, force: true });
+});
+
+test('tapepack_estimate：源站点目录可估算（曾因 readSite 未导入而报错）', async () => {
+  await withClient(async (client) => {
+    const r = await client.callTool({ name: 'tapepack_estimate', arguments: { dir: path.join(root, 'test/fixture-site'), chains: ['xlayer'] } });
+    const text = r.content[0].text;
+    assert.ok(!/is not defined/.test(text), text);
+    if (!r.isError) assert.equal(parse(r).mode, 'source-site');
+  });
+});
+
+test('产物目录：deploy.html / .DS_Store 等不算上链文件（以清单为准）', async () => {
+  const { pack, outputsFromDir } = await import('../packages/core/src/pack.mjs');
+  const out = path.join(root, 'test/out-mcp-list');
+  await pack(path.join(root, 'test/fixture-site'), out, { preset: 'fast' });
+  fs.writeFileSync(path.join(out, 'deploy.html'), '<html>部署页</html>');
+  fs.writeFileSync(path.join(out, '.DS_Store'), 'x');
+  const names = outputsFromDir(out).map((o) => o.path).sort();
+  const m = JSON.parse(fs.readFileSync(path.join(out, 'tpack-manifest.json'), 'utf8'));
+  assert.deepEqual(names, [...m.entries, ...m.groups.map((g) => g.path)].sort());
+  assert.ok(!names.includes('deploy.html') && !names.includes('.DS_Store'));
+  fs.rmSync(out, { recursive: true, force: true });
+});

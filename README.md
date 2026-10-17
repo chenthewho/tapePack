@@ -10,9 +10,10 @@ DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自�
 
 ```bash
 npm install
-npm test                                   # 42/42（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
+npm test                                   # 45/45（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
 npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
 npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
+npm run check:sandbox                      # 沙盒回归（无头 Chrome）：13 项双模式 + 基准各站渲染 + 懒加载路由 + Worker
 ```
 
 CLI（`packages/core/src/cli.mjs`）：

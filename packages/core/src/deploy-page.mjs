@@ -8,6 +8,7 @@
 //   - 断点续传按 容器+链+文件sha 记 localStorage
 // 仍然不接触私钥：签名全在用户钱包。
 
+import { outputsFromDir } from './pack.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chainByKey } from './chains.mjs';
@@ -232,10 +233,9 @@ $('verify').onclick = async () => {
 </body></html>`;
 
 export function generateDeployPage(outDir, { container = '', chainKey = 'xlayer', siteName = '' } = {}) {
-  const files = fs.readdirSync(outDir)
-    .filter((n) => !n.startsWith('tpack-') && n !== 'deploy.html')
-    .sort()
-    .map((n) => [n, fs.readFileSync(path.join(outDir, n)).toString('base64')]);
+  const files = outputsFromDir(outDir) // 以 tpack-manifest.json 为准，不含 deploy.html 等工具文件
+    .sort((x, y) => x.path.localeCompare(y.path))
+    .map((o) => [o.path, Buffer.from(o.bytes).toString('base64')]);
   if (!files.length) throw new Error(`no outputs in ${outDir}`);
 
   const chains = {};

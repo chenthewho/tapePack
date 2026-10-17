@@ -1,51 +1,54 @@
-# E2E 上链操作手册（X Layer）
+# 上链操作手册
 
-> 目标：把 TapePack 测试站点真实部署到 X Layer 容器，解锁浏览器扩展 / SW 网关真机回归。
-> 全程钱包签名，TapePack 不接触私钥。预计总费用 < 0.001 OKB（gas 0.02 gwei 量级）。
+> 把 TapePack 产物部署到 DeWEB 容器（BNB / X Layer / Base），以及之后的增量更新与验证。
+> TapePack 不接触主钱包私钥。2026-10-17 已在 X Layer `tape://1.2.344.tape/` 真实上链验证（多页站点首页与 `page2.html` 可直接打开）。
 
-## 你需要准备
+## 前提
 
-1. **X Layer 容器**：一个已开通（`payments.paid`）的电路容器，且签名钱包是它的持有人（或 operator）。
-2. **浏览器钱包**（OKX / MetaMask 等任意 EVM 钱包），里面持有该容器对应的电路 NFT。
-3. 把容器地址（`0x...`）告诉我；如果容器绑定过站点名（`1.2.344` 形态）也一并给我。
+- 一个**已开通**的电路容器（容器付过开通费；网页版会显示「未开通」并禁止上传）；
+- 持有该电路 NFT 的钱包（持有人才能授权写入）。
 
-## 我来生成部署页
+## 方式一：网页版「上传到链上」（推荐）
 
-拿到容器地址后，我会执行：
+压缩完成后在同一页面：选链 → 连接钱包（浏览器扩展，或 WalletConnect 扫码连手机钱包）→ 选择容器（自动列出你持有的容器及公开状态）→ 上传。
 
-```bash
-npm run pack:fixture        # 产物：index.html + g0.tpk + g1.tpk（~19.6KB）
-node packages/core/src/cli.mjs deploy-page test/out-fixture \
-  --container 0x<你的容器> --chain xlayer --site <站点名>
-# → test/out-fixture/deploy.html（自包含，所有交易已预编码）
-```
+- 操作员模式（与 TapeCode 一致）：主钱包只确认「给临时钱包充值」「授权临时钱包写入 24 小时」两笔，其余由临时钱包写入，结束自动退回余额；可点「撤销临时钱包授权」立即收回。
+- **增量**：容器里已有 TapePack 档案时自动只上传变化的文件（增量卷 + 入口）。
+- 详见 [UPLOAD.md](UPLOAD.md)。手机钱包经 WalletConnect 连接需在 https 正式域名下验证（见该文「待验证」）。
 
-把 `deploy.html` 发给你（或你本地 `npm i` 后自行生成）。
+## 方式二：交给 TapeCode 上传
 
-## 你执行部署（约 2 分钟）
+网页版「去 TapeCode 上链」：下载 `<站点名>-tapepack.zip`（根目录即全部上链文件，报告在 `.tapepack/` 不会上链）并打开 tapecode.ai，在首页「导入 zip 或文件…」导入后上传。约定见 [TAPECODE.md](TAPECODE.md)。
 
-1. 运行 `node packages/core/src/cli.mjs serve-deploy test/out-fixture`，在**装有钱包扩展的浏览器**里打开 http://localhost:8130/（钱包扩展默认不注入 `file://` 页面；Claude 应用内置浏览器没有扩展）。页面支持 EIP-6963，多钱包并存时可下拉选择。
-2. 点 **「1. 连接钱包并切到 X Layer」**——钱包会请求授权并自动切链（没加过 X Layer 会提示添加）。
-3. 点 **「2. 全部部署（逐笔签名）」**——共 4 笔交易（3 个 putFile + 1 个 setFallback），逐笔确认。**中途断了没关系**：进度记在页面 localStorage，重开页面再点一次，已完成的笔自动跳过。
-4. 点 **「3. 读链复核」**——逐文件比对链上 SHA-256，全部通过即部署完成。
-
-## 部署后验证（我来做）
+## 方式三：命令行 + 钱包签名页（每笔由主钱包签）
 
 ```bash
-node packages/core/src/cli.mjs inspect <站点名>          # 链上清单：4 文件、~19.6KB
-node packages/core/src/cli.mjs diff test/out-fixture --site <站点名>   # 应报 same=3/4（setFallback 属常规调用）
+node packages/core/src/cli.mjs pack <站点目录> <产物目录>                       # 首次：整体打包
+node packages/core/src/cli.mjs pack <站点目录> <产物目录> --base <站点名>         # 更新：以链上现有档案为基准增量打包
+node packages/core/src/cli.mjs deploy-page <产物目录> --container 0x<容器> --chain xlayer --site <站点名>
+node packages/core/src/cli.mjs serve-deploy <产物目录>                          # → http://localhost:8130/
 ```
 
-真机回归（需要你配合各装一次）：
+在**装有钱包扩展的浏览器**里打开 http://localhost:8130/（扩展默认不注入 `file://`；Claude 应用内置浏览器没有扩展）：连接钱包并切链 → 全部部署（逐笔签名，进度存在页面里，断了重开会跳过已完成的笔）→ 读链复核。
+
+交易一律发往该链 **SiteRegistry**（不是容器地址；容器是 calldata 第一个参数）。CI / 无钱包环境可用 `deploy <产物目录> --container 0x… --key env:TAPEPACK_PRIVATE_KEY`（私钥只从环境变量读）。
+
+## 部署后验证
+
+```bash
+node packages/core/src/cli.mjs inspect <站点名>                       # 链上清单：文件、大小、SHA-256
+node packages/core/src/cli.mjs diff <产物目录> --site <站点名>          # 全部 same 即与本地产物一致
+```
 
 | 外壳 | 方式 | 验证点 |
 |---|---|---|
-| 查看器 | 打开 TapeKit 查看器（viewer），输入站点名 | 沙盒渲染、解压、13 项行为 |
-| 浏览器扩展 | 装 TapeKit 扩展，地址栏 `tape://<站点名>.tape/` | 直读链渲染 |
-| SW 网关 | 经网关域名访问 | 真域名模式：fetch、路由 |
+| 浏览器 / 扩展 | 地址栏 `tape://<站点名>.tape/`、`tape://<站点名>.tape/<页面>.html` | 首页与各页面可直接打开 |
+| 查看器 | TapeKit 查看器输入站点名 | 沙盒渲染（预览模式；站内链接由查看器整页导航） |
+| SW 网关 | 网关域名访问 | 真域名模式：fetch、前端路由、深链 |
 
 ## 常见问题
 
-- **交易回滚**：钱包不是该容器持有人（或容器未开通付费）。用 `tapepack inspect` 看 holder 字段核对。
-- **页面取不到费用**：不影响部署，交易费由钱包 RPC 计算。
-- **想发 BNB / Base**：`--chain bnb` / `--chain base`，同一页面流程（注意 BNB 网络叫「BNB Smart Chain」，MetaMask 已内置）。
+- **交易回滚 `NotOwner()`**：钱包不是该容器持有人（或不是当前操作员）；网页版连接时会检查。
+- **`tape://…/xxx.html` 404**：有扩展名的路径不走 fallback（SPEC §6）。多页站点每个 HTML 页都有链上入口文件，确认对应入口已上传。
+- **删掉页面后旧入口仍能打开**：显示的是首页内容（页面已从档案删除）；上传时勾选「同时删除链上多余文件」清掉旧入口。
+- **想发 BNB / Base**：网页版顶部切链；命令行 `--chain bnb` / `--chain base`。

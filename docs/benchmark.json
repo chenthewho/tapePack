@@ -68,7 +68,7 @@
       "loaderBytes": 3957
     },
     "gasSavedPct": 40.4,
-    "ms": 56,
+    "ms": 86,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -132,7 +132,7 @@
       "loaderBytes": 3125
     },
     "gasSavedPct": 79.2,
-    "ms": 13,
+    "ms": 14,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -197,7 +197,7 @@
       "loaderBytes": 3131
     },
     "gasSavedPct": 51.6,
-    "ms": 2216,
+    "ms": 2283,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -262,7 +262,7 @@
       "loaderBytes": 3131
     },
     "gasSavedPct": 58.8,
-    "ms": 2796,
+    "ms": 2817,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -336,7 +336,7 @@
       "loaderBytes": 3157
     },
     "gasSavedPct": 0,
-    "ms": 22,
+    "ms": 26,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -533,7 +533,7 @@
       "loaderBytes": 3151
     },
     "gasSavedPct": 58.2,
-    "ms": 103,
+    "ms": 106,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,

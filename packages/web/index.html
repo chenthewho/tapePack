@@ -108,7 +108,7 @@ button.link{border:0;background:none;color:var(--dim);padding:4px 6px;font-size:
       <button id="toTapeCode">去 TapeCode 上链</button>
     </div>
     <div id="tcHint" class="note" style="margin-top:8px" hidden>已下载 <code class="mono" id="tcZip"></code> 并打开 TapeCode：在首页点「导入 zip 或文件…」选这个 zip，再「上传到链上」选择容器即可。zip 根目录就是全部上链文件，报告在 <code class="mono">.tapepack/</code>（TapeCode 不导入）。</div>
-    <div class="note" style="margin-top:8px">部署：<code class="mono">tapepack deploy-page &lt;产物目录&gt;</code> 生成钱包签名页，或用 MCP 的 diff 工具增量更新。</div>
+    <div class="note" style="margin-top:8px">部署：在下方「上传到链上」直接上链（已上链的站点自动只传变化的文件）；也可去 TapeCode 上传，或用命令行 <code class="mono">pack --base &lt;站点名&gt;</code> + <code class="mono">deploy-page</code>。</div>
   </div>
 </div>
 

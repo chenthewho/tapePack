@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { pack, readSite, baseFromDir } from './pack.mjs';
+import { pack, readSite, baseFromDir, outputsFromDir } from './pack.mjs';
 import { estimateReport, compareChains } from './estimate.mjs';
 import { buildDeployPlan, planToJson } from './deploy-plan.mjs';
 import { CHAINS, chainByKey } from './chains.mjs';
@@ -23,11 +23,8 @@ const arg = (name) => {
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
 
-function dirFiles(dir) {
-  return fs.readdirSync(dir).filter((n) => !n.startsWith('tpack-')).map((n) => ({
-    path: n, bytes: new Uint8Array(fs.readFileSync(path.join(dir, n))),
-  }));
-}
+// 产物目录 → 上链文件（以 tpack-manifest.json 为准，不含 deploy.html 等工具文件）
+const dirFiles = (dir) => outputsFromDir(dir);
 
 if (cmd === 'pack' && a && b) {
   const preset = arg('--preset') || 'balanced';

@@ -34,6 +34,19 @@ export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } =
   return out;
 }
 
+/**
+ * 产物目录里真正要上链的文件：以 tpack-manifest.json 为准（入口 + 档案卷），
+ * 目录里的 deploy.html、.DS_Store 等工具 / 杂文件一律不算（否则会被当成站点文件上链）。
+ * 没有清单（非 TapePack 产物）时退回目录列表，同样排除这些文件。
+ */
+export function outputsFromDir(dir) {
+  const mf = path.join(dir, 'tpack-manifest.json');
+  const names = fs.existsSync(mf)
+    ? (() => { const m = JSON.parse(fs.readFileSync(mf, 'utf8')); return [...(m.entries || ['index.html']), ...(m.single ? [] : m.groups.map((g) => g.path))]; })()
+    : fs.readdirSync(dir).filter((n) => !n.startsWith('tpack-') && !n.startsWith('.') && n !== 'deploy.html' && fs.statSync(path.join(dir, n)).isFile());
+  return names.map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(dir, n))) }));
+}
+
 /** 上次的产物目录 → 增量基准 { groups, volumes }；单文件模式（档案内嵌）返回 null */
 export function baseFromDir(dir) {
   const m = JSON.parse(fs.readFileSync(path.join(dir, 'tpack-manifest.json'), 'utf8'));

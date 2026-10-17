@@ -1,7 +1,7 @@
 # TapePack 分类型站点基准报告
 
 > 2026-10-17 · balanced 预设（无损）为默认；media-lossy 为 max+WebP 有损对照。
-> 复现：`node scripts/gen-fixtures.mjs && node scripts/benchmark.mjs`，预览 `npm run sim` 后开 `http://127.0.0.1:8124/preview.html?site=<名>`。
+> 复现：`node scripts/gen-fixtures.mjs && node scripts/benchmark.mjs`；沙盒回归 `npm run check:sandbox`（无头 Chrome 跑 13 项 + 各站渲染 + vite-react 路由 + tool Worker）；手动预览 `npm run sim` 后开 `http://127.0.0.1:8124/preview.html?site=<名>`。
 
 ## 总表
 
@@ -9,13 +9,13 @@
 
 | 站点 | 类型 | 输入 | 剪枝 | 产物 | 体积节省 | **gas 节省** | 卷/分片 |
 |---|---|---|---|---|---|---|---|
-| landing | 展示站（多页+SVG） | 12.2KB | -3 文件 | 8.1KB | 31.8% | **41.3%** | 1 卷 + 3 页入口 |
-| spa | 单页应用（构建产物 JS/CSS/JSON/map） | 96.0KB | -1 | 19.3KB | 79.4% | **79.3%** | 1 卷 |
+| landing | 展示站（多页+SVG） | 12.2KB | -3 文件 | 8.2KB | 30.6% | **40.4%** | 1 卷 + 3 页入口 |
+| spa | 单页应用（构建产物 JS/CSS/JSON/map） | 96.0KB | -1 | 19.5KB | 79.2% | **79.2%** | 1 卷 |
 | media | 重媒体（噪点照片级图片） | 1.93MB | -1 | 937KB | 51.5% | **51.6%** | 2 卷 |
 | media-lossy | 同上（max + WebP 有损对照） | 1.93MB | -1 | 796KB | 58.8% | **58.9%** | 2 卷 |
 | tool | 工具站（Worker + 9MB wasm） | 9.45MB | -3 | 9.46MB | 0% | 0% | 3 卷 / 1 文件分片 |
-| docs | 文档站（10 页 + 大量未引用源稿） | 100KB | -8 | 12.7KB | 87.0% | **83.5%** | 1 卷 + 11 页入口 |
-| vite-react | **真实框架应用**（Vite 8 + React 19 + React Router 懒加载） | 319KB | 0 | 134KB | 58.0% | **58.3%** | 2 卷 |
+| docs | 文档站（10 页 + 大量未引用源稿） | 100KB | -8 | 12.9KB | 86.8% | **83.4%** | 1 卷 + 11 页入口 |
+| vite-react | **真实框架应用**（Vite 8 + React 19 + React Router 懒加载） | 319KB | 0 | 134.0KB | 58% | **58.2%** | 2 卷 |
 
 要点：
 
@@ -86,7 +86,7 @@ loader 原为单个 ~7.7KB 的未压缩 index.html。现拆为两段：
 | 查看器里 React Router 落到 404 | 沙盒地址是外壳的 `/viewer/frame.html` | 沙盒内 `history.replaceState` 到本页站点路径（须用外壳来源拼绝对地址） |
 | 偶发读到默认样式 | 站点脚本早于样式表加载完执行 | 执行脚本前等样式表就绪（浏览器「阻塞脚本的样式表」语义） |
 
-按需打包：无 ES 模块的站点剥离模块图，无任何脚本的站点再剥离运行时映射（`renderBootJs` 的 `modules` / `runtime`，判定从宽）。代价：有脚本的小站渲染段 gzip 后约 +0.6KB（landing gas 节省 45.7% → 41.3%），纯静态站基本不变（docs 83.8% → 83.5%）。
+按需打包：无 ES 模块的站点剥离模块图，无任何脚本的站点再剥离运行时映射（`renderBootJs` 的 `modules` / `runtime`，判定从宽）。代价：有脚本的小站渲染段 gzip 后约 +0.6KB（landing gas 节省 45.7% → 40.4%，含其后增量合入逻辑），纯静态站基本不变（docs 83.8% → 83.4%）。
 
 另修测试外壳 `sim.html` 的同类竞争（监听晚于沙盒就绪，单文件模式约 1/10 卡住），修后双模式各连续 10–20 次全部通过。
 
