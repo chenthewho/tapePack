@@ -597,7 +597,7 @@ export class Component extends DCLogic {
     const wl = s.walletList || [];
     const walletName = s.wal?.name || (s.walletIdx === -2 ? 'WalletConnect' : wl[s.walletIdx]?.name) || x.walletWord;
     const chainShort = { bnb: 'BNB', xlayer: 'X Layer', base: 'Base' }[s.dp.chain];
-    // 部署的项目：压缩工作台的结果，或「已在链上的站点」读回并压缩的结果（容器已定）
+    // 部署的项目：压缩工作台的结果，或「测试你的站点」读回并压缩的结果（容器已定）
     const wbProject = () => s.wb.res && { name: s.wb.name, outputs: s.wb.res.outputs, prepared: s.wb.res.prepared, report: s.wb.res.report, rawFiles: s.wb.files };
     const adProject = () => {
       const t = this._ad.target();

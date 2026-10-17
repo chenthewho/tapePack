@@ -134,7 +134,7 @@ export function dpController(comp) {
     if (!S.conn) return;
     const seq = ++S.scanSeq, ctx = S.ctx, fixed = S.project?.fixed;
     if (fixed) {
-      // 「已在链上的站点」重新上传：容器已确定，只核对持有人（输入的是容器地址时从持有列表里找）
+      // 「测试你的站点」重新上传：容器已确定，只核对持有人（输入的是容器地址时从持有列表里找）
       set({ scanning: true, scanMsg: '' });
       try {
         let b = fixed.byName ? await resolveContainer(ctx, fixed.name) : null;
