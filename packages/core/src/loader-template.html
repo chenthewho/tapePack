@@ -319,6 +319,36 @@
           set: function (v) { d.set.call(this, x[2] ? mapSrcset(v) : mapUrl(v)); },
         });
       });
+      // HTML 字符串插入（Vue 静态内容提升 / v-html、React dangerouslySetInnerHTML 等走 innerHTML）：
+      // 浏览器解析时直接设属性、不经过 setAttribute → 解析前就改写字符串里的资源地址
+      // Vue 3.5 等在支持 Trusted Types 的浏览器里传的是 TrustedHTML 对象（不是字符串），同样取出文本改写
+      function mapHtml(h) {
+        var t = typeof h === 'string' ? h : window.TrustedHTML && h instanceof window.TrustedHTML ? String(h) : null;
+        if (!t || !/\s(?:src|href|poster|srcset)\s*=/i.test(t)) return h;
+        return t.replace(/<([a-zA-Z][\w-]*)(\s[^<>]*?)(\/?)>/g, function (m, tag, attrs, sl) {
+          if (NAV[tag.toLowerCase()]) return m;
+          return '<' + tag + attrs
+            .replace(/(\s(?:src|href|poster)\s*=\s*)(["'])([^"']*)\2/gi, function (mm, pre, q, v) { var u = mapUrl(v); return u === v ? mm : pre + q + u + q; })
+            .replace(/(\s(?:srcset|imagesrcset)\s*=\s*)(["'])([^"']*)\2/gi, function (mm, pre, q, v) { return pre + q + mapSrcset(v) + q; }) + sl + '>';
+        });
+      }
+      [['Element', 'innerHTML'], ['Element', 'outerHTML'], ['ShadowRoot', 'innerHTML']].forEach(function (x) {
+        var C = window[x[0]], d = C && Object.getOwnPropertyDescriptor(C.prototype, x[1]);
+        if (!d || !d.set) return;
+        Object.defineProperty(C.prototype, x[1], { configurable: true, enumerable: d.enumerable, get: d.get, set: function (v) { withHtml(v, d.set, this); } });
+      });
+      // 页面强制 Trusted Types 时改写后的字符串会被拒 → 退回原值（不改写也不能让页面出错）
+      function withHtml(v, fn, self, pre) {
+        var m = mapHtml(v), args = pre ? [pre] : [];
+        if (m === v) return fn.apply(self, args.concat([v]));
+        try { return fn.apply(self, args.concat([m])); } catch (e) { return fn.apply(self, args.concat([v])); }
+      }
+      var iah = Element.prototype.insertAdjacentHTML;
+      Element.prototype.insertAdjacentHTML = function (pos, h) { return withHtml(h, iah, this, pos); };
+      if (window.Range) {
+        var ccf = Range.prototype.createContextualFragment;
+        Range.prototype.createContextualFragment = function (h) { return withHtml(h, ccf, this); };
+      }
       if (window.XMLHttpRequest) {
         var xo = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function (m, u) {

@@ -5,7 +5,7 @@
 //   CHROME=/path/to/chrome node scripts/sandbox-check.mjs
 //
 // 检查项：sim.html 13 项（双文件 / 单文件各 RUNS 次，默认 3）；test/out-bench 下各站点渲染无错误、无 CSP 违规；
-// vite-react 首页数据 + 懒加载路由（/gallery 动态 CSS 与大图）；tool 站点「计算」后 Worker 取回分片 wasm。
+// vite-react / vite-vue 首页数据 + 懒加载路由（动态 CSS 与大图；Vue 静态 HTML 字符串里的图片）；tool 站点「计算」后 Worker 取回分片 wasm。
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -104,6 +104,22 @@ for (const site of sites) {
     })()`);
     const v = r && JSON.parse(r);
     check('vite-react 数据 + 懒加载路由', !!v && /40/.test(v.home) && v.hero > 0 && v.radius === '12px', r || 'no frame');
+  }
+  if (site === 'vite-vue') {
+    const r = await inFrame(`(async () => {
+      const q = (s) => document.querySelector(s);
+      const go = async (p, sel) => { history.pushState(null, '', location.origin + p); dispatchEvent(new PopStateEvent('popstate'));
+        for (let i = 0; i < 40 && !(q(sel)?.naturalWidth); i++) await new Promise((r) => setTimeout(r, 250)); };
+      for (let i = 0; i < 40 && !/40/.test(q('#count')?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 250));
+      const home = q('#count')?.textContent, color = q('h1') && getComputedStyle(q('h1')).color;
+      await go('/about', '#static-img');
+      const staticImg = q('#static-img')?.naturalWidth;
+      await go('/gallery', '#hero');
+      const img = q('#hero');
+      return JSON.stringify({ home, color, staticImg, hero: img?.naturalWidth, radius: img && getComputedStyle(img).borderRadius });
+    })()`);
+    const v = r && JSON.parse(r);
+    check('vite-vue 数据 + scoped 样式 + 静态 HTML 图片 + 懒加载路由', !!v && /40/.test(v.home) && v.color === 'rgb(1, 2, 3)' && v.staticImg > 0 && v.hero > 0 && v.radius === '12px', r || 'no frame');
   }
   if (site === 'tool') {
     const r = await inFrame(`(async () => {

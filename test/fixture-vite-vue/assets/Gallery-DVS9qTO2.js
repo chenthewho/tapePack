@@ -1,0 +1,1 @@
+import{a as e,n as t,o as n,r,t as i}from"./index-dK2-fJIu.js";import{t as a}from"./hero-CD0H03Gm.js";var o={class:`gallery`},s=[`src`],c=i({__name:`Gallery`,setup(i){return(i,c)=>(e(),r(`main`,o,[c[0]||=t(`h1`,{id:`gallery`},`图库`,-1),t(`img`,{id:`hero`,src:n(a),alt:`hero`},null,8,s)]))}},[[`__scopeId`,`data-v-3cb5fd56`]]);export{c as default};

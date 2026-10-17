@@ -1,0 +1,1 @@
+var e=`/assets/hero-BpyXer-d.png`;export{e as t};

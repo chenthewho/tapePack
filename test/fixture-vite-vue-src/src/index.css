@@ -1,0 +1,4 @@
+:root { font-family: system-ui, sans-serif; color: #213547; }
+body { margin: 0; background: #fff url('./assets/bg.png') repeat-x top; }
+.nav { display: flex; gap: 16px; padding: 12px 20px; background: rgba(255,255,255,.85); }
+main { padding: 20px; }

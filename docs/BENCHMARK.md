@@ -15,7 +15,8 @@
 | media-lossy | 同上（max + WebP 有损对照） | 1.93MB | -1 | 796KB | 58.8% | **58.9%** | 2 卷 |
 | tool | 工具站（Worker + 9MB wasm） | 9.45MB | -3 | 9.46MB | 0% | 0% | 3 卷 / 1 文件分片 |
 | docs | 文档站（10 页 + 大量未引用源稿） | 100KB | -8 | 12.9KB | 86.8% | **83.4%** | 1 卷 + 11 页入口 |
-| vite-react | **真实框架应用**（Vite 8 + React 19 + React Router 懒加载） | 319KB | 0 | 134.0KB | 58% | **58.2%** | 2 卷 |
+| vite-react | **真实框架应用**（Vite 8 + React 19 + React Router 懒加载） | 319KB | 0 | 134.5KB | 57.8% | **58.1%** | 2 卷 |
+| vite-vue | **真实框架应用**（Vite 8 + Vue 3.5 + Vue Router 懒加载） | 155KB | 0 | 88.1KB | 43.1% | **44%** | 2 卷 |
 
 要点：
 
@@ -36,6 +37,7 @@
 | tool | 通过（点「计算」：Worker 从档案取回分片拼合的 9,449,529B wasm，字节数精确） | ![tool](benchmark-shots/tool.png) |
 | docs | 通过（10 页导航） | ![docs](benchmark-shots/docs.png) |
 | vite-react | 通过（沙盒与网关两种外壳：首页取 `data.json`、懒加载「关于」「图库」、图库动态 CSS 与大图、深链 `/gallery`） | ![vite-react](benchmark-shots/vite-react.png) |
+| vite-vue | 通过（沙盒与网关：首页 `data.json`、scoped 样式、「关于」页 Vue 字符串化静态 HTML 中的图片、懒加载「图库」） | ![vite-vue](benchmark-shots/vite-vue.png) |
 
 ## 本轮基准暴露并修复的问题
 
@@ -76,7 +78,7 @@ loader 原为单个 ~7.7KB 的未压缩 index.html。现拆为两段：
 
 ## 真实框架应用兼容（基准后补）
 
-用 Vite 8 + React 19 + React Router 的真实构建产物（`test/fixture-vite-react`，源码见 `-src`）实测，原 loader **懒加载路由全部失效**：
+用 Vite 8 + React 19 + React Router（`test/fixture-vite-react`）与 Vite 8 + Vue 3.5 + Vue Router（`test/fixture-vite-vue`）的真实构建产物（源码见各自 `-src`）实测，原 loader **懒加载路由全部失效**：
 
 | 问题 | 原因 | 修复（loader 渲染段） |
 |---|---|---|
@@ -85,6 +87,7 @@ loader 原为单个 ~7.7KB 的未压缩 index.html。现拆为两段：
 | 懒加载页的 CSS、React 设置的 `<img src>` 404 | 运行时赋值的地址不经过渲染时的 DOM 改写 | 接管 `setAttribute` 与 `img.src` / `link.href` / `script.src` 等属性 setter，赋值时即换成 blob（`<a href>` 不动）；XHR GET 同样映射（axios） |
 | 查看器里 React Router 落到 404 | 沙盒地址是外壳的 `/viewer/frame.html` | 沙盒内 `history.replaceState` 到本页站点路径（须用外壳来源拼绝对地址） |
 | 偶发读到默认样式 | 站点脚本早于样式表加载完执行 | 执行脚本前等样式表就绪（浏览器「阻塞脚本的样式表」语义） |
+| Vue「关于」页静态图片 404 | Vue 编译器把大段静态模板字符串化，经 `innerHTML`（Chrome 下为 TrustedHTML 对象）插入，`<img src>` 不经过 setAttribute | 接管 `innerHTML` / `outerHTML` / `insertAdjacentHTML` / `createContextualFragment`，解析前改写 HTML 字符串里的资源地址（含 TrustedHTML；页面强制 Trusted Types 时退回原值）；同样覆盖 `v-html`、React `dangerouslySetInnerHTML` |
 
 按需打包：无 ES 模块的站点剥离模块图，无任何脚本的站点再剥离运行时映射（`renderBootJs` 的 `modules` / `runtime`，判定从宽）。代价：有脚本的小站渲染段 gzip 后约 +0.6KB（landing gas 节省 45.7% → 40.4%，含其后增量合入逻辑），纯静态站基本不变（docs 83.8% → 83.4%）。
 
