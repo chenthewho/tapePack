@@ -16,8 +16,22 @@ import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
 import loaderTemplate from '@tapepack/core/src/loader-template.html?raw';
 
 let esbuildReady = null;
+/**
+ * 在主线程取 wasm 并编译，再把编译好的模块交给 esbuild 的 Worker。
+ * 不能让 Worker 自己按地址下载：站点上链后 assets/esbuild-*.wasm 在 TapePack 档案里，只有主线程的 fetch
+ * 经 loader 从档案应答，Worker 里的 fetch 直接打到网关 → 404「Failed to download」（2026-10-17 在
+ * 1-2-344.tapekit.org 实测：主线程 200 / 13.98 MB，Worker 404）。
+ */
 function esb() {
-  if (!esbuildReady) esbuildReady = esbuild.initialize({ wasmURL: wasmUrl, worker: true }).then(() => esbuild);
+  if (!esbuildReady) {
+    esbuildReady = (async () => {
+      const r = await fetch(wasmUrl);
+      if (!r.ok) throw new Error('压缩引擎加载失败（HTTP ' + r.status + '）');
+      const wasmModule = await WebAssembly.compile(await r.arrayBuffer());
+      await esbuild.initialize({ wasmModule, worker: true });
+      return esbuild;
+    })().catch((e) => { esbuildReady = null; throw e; }); // 失败可重试
+  }
   return esbuildReady;
 }
 
