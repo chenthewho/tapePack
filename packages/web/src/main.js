@@ -92,7 +92,7 @@ $('run').onclick = async () => {
   const p = $('progress');
   try {
     p.textContent = '初始化 esbuild-wasm…';
-    const { outputs, report } = await packWeb(current.files, {
+    const { outputs, report, prepared } = await packWeb(current.files, {
       preset: $('preset').value,
       single: $('single').checked,
       prune: $('prune').checked,
@@ -131,7 +131,7 @@ $('run').onclick = async () => {
     }
     current.zip = outputsToZip(outputs, report);
     // 上链文件 = 交付物（single 模式只有入口 html，档案已内嵌）
-    setProject({ name: current.name || 'site', outputs: report.single ? outputs.filter((o) => o.group === 'loader') : outputs });
+    setProject({ name: current.name || 'site', outputs, prepared });
     $('result').hidden = false;
     renderArtifacts(outputs);
     p.textContent = '完成。';

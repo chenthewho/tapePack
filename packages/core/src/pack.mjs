@@ -5,11 +5,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { transform } from 'esbuild';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
 import { renderEntries, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } from './assemble.mjs';
 import { pruneUnreferenced } from './prune.mjs';
+import { planDelta } from './incremental.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
   const out = [];
@@ -31,6 +32,14 @@ export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } =
     throw new Error('site must have index.html at root');
   }
   return out;
+}
+
+/** 上次的产物目录 → 增量基准 { groups, volumes }；单文件模式（档案内嵌）返回 null */
+export function baseFromDir(dir) {
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'tpack-manifest.json'), 'utf8'));
+  if (m.single) return null;
+  const groups = m.groups.map((g) => [g.path, g.gzip ? 1 : 0]);
+  return { groups, volumes: groups.map(([p, gz]) => ({ path: p, gz, bytes: new Uint8Array(fs.readFileSync(path.join(dir, p))) })) };
 }
 
 /** 输入是否是 TapePack 产物（含 loader 与 .tpk）——避免二次打包 */
@@ -80,9 +89,14 @@ export async function pack(siteDir, outDir, opts = {}) {
   if (opts.minifyLoader !== false) bootJs = (await transform(bootJs, { minify: true, target: 'es2020' })).code;
   splitFiles.unshift({ path: BOOT_PATH, bytes: new TextEncoder().encode(bootJs) });
   const level = opts.gzipLevel ?? 9;
-  const { outputs: groupOutputs, groups } = await buildOutputs(splitFiles, {
-    gzip: (u8) => Promise.resolve(new Uint8Array(gzipSync(u8, { level, mtime: 0 }))),
-  });
+  const gzip = (u8) => Promise.resolve(new Uint8Array(gzipSync(u8, { level, mtime: 0 })));
+  // 增量：有现有档案（opts.base，见 baseFromDir / onchain.fetchBase）时只把变化的文件打成增量卷，旧卷原样保留
+  const incremental = opts.base && !opts.single
+    ? await planDelta(splitFiles, opts.base, { gzip, gunzip: (u8) => Promise.resolve(new Uint8Array(gunzipSync(u8))) })
+    : null;
+  const { outputs: groupOutputs, groups } = incremental && incremental.mode !== 'full'
+    ? incremental
+    : await buildOutputs(splitFiles, { gzip });
   const outputs = groupOutputs.map((o) => ({ ...o, contentType: 'application/octet-stream' }));
   const groupBytes = outputs.map((o) => o.bytes);
 
@@ -108,6 +122,10 @@ export async function pack(siteDir, outDir, opts = {}) {
   for (const o of deliverables) fs.writeFileSync(path.join(outDir, o.path), o.bytes);
 
   const report = buildReport(rawFiles, files, deliverables, stages, opts, pruned, splits);
+  if (incremental) {
+    const { mode, reason, stats = {} } = incremental;
+    report.incremental = { mode, reason, changed: stats.changed, removed: stats.removed, delta: stats.delta, deltaBytes: stats.deltaBytes, stale: stats.stale };
+  }
   fs.writeFileSync(path.join(outDir, 'tpack-report.json'), JSON.stringify(report, null, 2));
   fs.writeFileSync(path.join(outDir, 'tpack-manifest.json'), JSON.stringify({
     format: 'tapepack/0',

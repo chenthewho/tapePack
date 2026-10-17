@@ -11,6 +11,7 @@ import { renderEntries, renderBootJs, splitBigFiles, buildOutputs, BOOT_PATH } f
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
+import { planDelta } from '@tapepack/core/src/incremental.mjs';
 import loaderTemplate from '@tapepack/core/src/loader-template.html?raw';
 
 let esbuildReady = null;
@@ -155,19 +156,9 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
   // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
   const boot = await es.transform(renderBootJs(loaderTemplate, optimized), { minify: true, target: 'es2020' });
   splitFiles.unshift({ path: BOOT_PATH, bytes: enc.encode(boot.code) });
-  const { outputs: groupOutputs, groups } = await buildOutputs(splitFiles, { gzip: gzipU8 });
-  const outputs = groupOutputs;
-  const groupBytes = outputs.map((o) => o.bytes);
-  const minify = async (tpl) => {
-    const m = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
-    if (m) { const r = await es.transform(m[1], { minify: true, target: 'es2020' }); tpl = tpl.replace(m[0], '<script>' + r.code + '</script>'); }
-    return minifyHtml(tpl);
-  };
-  // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
-  const loaderEntries = await renderEntries(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify });
-  outputs.unshift(...loaderEntries.map((e) => ({ path: e.path, bytes: enc.encode(e.text), group: 'loader' })));
-
-  const deliverables = single ? outputs.filter((o) => o.group === 'loader') : outputs;
+  // 组装所需的中间结果留给增量更新复用（选好容器后按链上现有档案重新组装，见 assembleIncremental）
+  const prepared = { optimized, splitFiles, single };
+  const { deliverables, groups } = await assembleSite(prepared);
   const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
   const naive = estimateGasForFiles(files.map((f) => ({ path: f.path, bytes: f.bytes })));
   const packed = estimateGasForFiles(deliverables.map((o) => ({ path: o.path, bytes: o.bytes })));
@@ -185,7 +176,41 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     },
     gasEstimate: { naive: naive.gasTotal, packed: packed.gasTotal, savedPct: Math.round((1 - Number(packed.gasTotal) / Number(naive.gasTotal)) * 1000) / 10 },
   };
-  return { outputs: deliverables, report, groups };
+  return { outputs: deliverables, report, groups, prepared };
+}
+
+async function minifyLoader(tpl) {
+  const es = await esb();
+  const m = tpl.match(/<script>\n([\s\S]*?)<\/script>/);
+  if (m) { const r = await es.transform(m[1], { minify: true, target: 'es2020' }); tpl = tpl.replace(m[0], '<script>' + r.code + '</script>'); }
+  return minifyHtml(tpl);
+}
+
+/** 档案卷 + loader 入口。layer 给定时（增量）直接用它的卷与卷表，否则整体分卷 */
+async function assembleSite({ optimized, splitFiles, single }, layer = null) {
+  const { outputs: groupOutputs, groups } = layer || await buildOutputs(splitFiles, { gzip: gzipU8 });
+  const outputs = [...groupOutputs];
+  const groupBytes = outputs.map((o) => o.bytes);
+  // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
+  const loaderEntries = await renderEntries(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify: minifyLoader });
+  outputs.unshift(...loaderEntries.map((e) => ({ path: e.path, bytes: enc.encode(e.text), group: 'loader' })));
+  return { deliverables: single ? outputs.filter((o) => o.group === 'loader') : outputs, groups };
+}
+
+export async function gunzipU8(u8) {
+  return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+
+/**
+ * 增量：按链上现有档案（onchain.fetchBase）重新组装。只有变化的文件进增量卷，旧卷原样保留。
+ * @returns {{ mode: 'same'|'delta'|'full', reason?, stats?, outputs }} full 时 outputs 为整体打包结果
+ */
+export async function assembleIncremental(prepared, base) {
+  if (prepared.single || !base) return { mode: 'full', reason: prepared.single ? '单文件模式不支持增量' : '链上没有可增量的档案', outputs: null };
+  const inc = await planDelta(prepared.splitFiles, base, { gzip: gzipU8, gunzip: gunzipU8 });
+  if (inc.mode === 'full') return { ...inc, outputs: null };
+  const { deliverables } = await assembleSite(prepared, inc);
+  return { ...inc, outputs: deliverables };
 }
 
 /** 产物打成 zip 下载（含报告与清单） */

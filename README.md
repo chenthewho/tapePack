@@ -10,7 +10,7 @@ DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自�
 
 ```bash
 npm install
-npm test                                   # 35/35（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
+npm test                                   # 42/42（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader）
 npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
 npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
 ```
@@ -19,6 +19,8 @@ CLI（`packages/core/src/cli.mjs`）：
 
 ```bash
 node packages/core/src/cli.mjs pack <站点目录> <产物目录> [--preset fast|balanced|max] [--single]
+node packages/core/src/cli.mjs pack <站点目录> <产物目录> --base 1.2.344      # 增量：以链上现有档案为基准，只打变化的文件
+node packages/core/src/cli.mjs pack <站点目录> <产物目录> --base-dir <上次产物>  # 增量：以上次产物目录为基准
 node packages/core/src/cli.mjs estimate <目录> --chain all          # 三链费用对比（实时 gasPrice + L1 数据费）
 node packages/core/src/cli.mjs inspect <名字|容器地址>               # 盘点链上站点
 node packages/core/src/cli.mjs diff <产物目录> --site <名字|容器>     # 最小增量更新计划
@@ -45,7 +47,7 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 | 多页（自动） | `tpk-loader.js`（共享引导）+ 每个 HTML 页一个 ~200B 入口 + 档案组 | 多页站点：每页 URL 可直达（有扩展名的路径不走 fallback） |
 | `--single` | 单个 `index.html`（base64 内嵌档案） | fetch 链路意外时的逃生门 |
 
-更新用 `diff`：以链上文件为粒度做内容寻址比对，只重传变更的组。
+更新用**增量打包**（分层追加）：以链上现有档案为基准（`pack --base <站点名>`，网页版选好容器后自动进行），只把变化 / 新增的文件打成增量卷 `d<N>.tpk`（文本）/ `d<N>s.tpk`（存储），删除的路径写进卷内 `.tpk-del.txt`，旧卷原样保留；loader 按卷序合入、后者覆盖。一次更新只需上传增量卷 + loader 入口（卷表在入口里）。过期内容超过一半或增量卷超过 8 个时自动整体重打（压实）。再用 `diff` 以链上文件为粒度比对，只传变化的文件。
 
 ## 阶段状态
 
@@ -53,4 +55,5 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 - **Phase 1**（本仓库当前）：优化管线（esbuild bundle/minify、sharp 无损图片、永不变大）、`--single`、分链成本、链上 inspect/diff、MCP Server
 - 已完成（Phase 1 后续）：Web 在线压缩站、引用图剪枝、档案分卷 + 大文件分片、分类型基准（[docs/BENCHMARK.md](docs/BENCHMARK.md)）、Web Worker / `import.meta.url` 支持（按需打包）、loader 瘦身（index.html ≤3KB）、真实框架应用兼容（Vite + React 懒加载路由，见 BENCHMARK）
 - 真实上链（2026-10-17，X Layer `tape://1.2.344.tape/`）：多页示例站点 5 个文件链上 SHA-256 与产物逐字节一致，首页与 `page2.html` 在浏览器中直接打开正常
-- 待办：网页版部署到 https 域名后的 WalletConnect 真机验证（见 [docs/UPLOAD.md](docs/UPLOAD.md)「待验证」）、更多真实应用 / 框架兼容、增量更新（文本档案按稳定度分卷）、zopfli / 字体子集化
+- 增量更新（分层追加）：分叉 X Layer 实测改一页只传增量卷 + 入口 3,047B（整站 67,960B），上链后读回与本地逐文件一致
+- 待办：网页版部署到 https 域名后的 WalletConnect 真机验证（见 [docs/UPLOAD.md](docs/UPLOAD.md)「待验证」）、更多真实应用 / 框架兼容、zopfli / 字体子集化

@@ -5,11 +5,13 @@
 // 读链走自带的 JSON-RPC 客户端（限流重试 + 节点轮换），签名/编码用 ethers。
 // 主钱包是任意 EIP-1193 provider（浏览器扩展 / WalletConnect / 测试桩）。
 
-import { Interface, Wallet, Transaction, sha256, keccak256, toUtf8Bytes, getAddress, parseEther } from 'ethers';
+import { Interface, Wallet, Transaction, sha256, keccak256, toUtf8Bytes, getAddress, parseEther, getBytes } from 'ethers';
 import { NETWORKS } from '../vendor/tapekit/config.js';
 import { formatName, parseInput } from '../vendor/tapekit/name.js';
-import { chainByKey, L1_FEE_ORACLE } from './chains.mjs';
+import { chainByKey, chainById, L1_FEE_ORACLE } from './chains.mjs';
 import { buildDeployPlan } from './deploy-plan.mjs';
+import { parseLoaderGroups } from './incremental.mjs';
+import { LOADER_JS } from './assemble.mjs';
 
 export const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 export const OPERATOR_TTL = 24 * 3600;      // 与 TapeCode 一致：授权 24 小时
@@ -38,6 +40,8 @@ export const INTERFACES = {
     'function pathsRange(address container, uint256 from, uint256 n) view returns (string[])',
     'function fileInfo(address container, string path) view returns (uint32 size, string contentType, bytes32 sha256Hash, uint40 updatedAt, uint256 chunkCount)',
     'function fallbackPath(address container) view returns (string)',
+    'function read(address container, string path) view returns (bytes)',
+    'function readRange(address container, string path, uint256 offset, uint256 len) view returns (bytes)',
   ]),
   l1: new Interface(['function getL1Fee(bytes) view returns (uint256)']),
 };
@@ -199,6 +203,46 @@ export async function siteState(ctx, container) {
   });
   const fallback = (await read(ctx, ctx.registry, I.registry, 'fallbackPath', [container]))[0];
   return { files, fallback };
+}
+
+const RANGE = 96 * 1024; // 与 TapeKit 内核 / 网关一致：大文件按 96KB 分段 readRange
+
+/** 读链上一个文件的全部字节，并按 fileInfo 声明的 SHA-256 校验 */
+export async function readSiteFile(ctx, container, path, info) {
+  let bytes;
+  if (info.size <= RANGE) bytes = getBytes((await read(ctx, ctx.registry, I.registry, 'read', [container, path]))[0]);
+  else {
+    bytes = new Uint8Array(info.size);
+    for (let o = 0; o < info.size; o += RANGE) {
+      bytes.set(getBytes((await read(ctx, ctx.registry, I.registry, 'readRange', [container, path, o, Math.min(RANGE, info.size - o)]))[0]), o);
+    }
+  }
+  if (bytes.length !== info.size || sha256(bytes).toLowerCase() !== info.sha) throw new Error(`链上文件校验失败：${path}`);
+  return bytes;
+}
+
+/**
+ * 增量基准：读链上 loader 入口里的卷表，再读出各卷字节。不是 TapePack 站点、或单文件模式（档案内嵌、
+ * 卷不在链上）时返回 null（调用方整体打包）。
+ */
+export async function fetchBase(ctx, container) {
+  const st = await siteState(ctx, container);
+  const entry = st.files.has(LOADER_JS) ? LOADER_JS : st.files.has('index.html') ? 'index.html' : null;
+  if (!entry) return null;
+  const groups = parseLoaderGroups(new TextDecoder().decode(await readSiteFile(ctx, container, entry, st.files.get(entry))));
+  if (!groups || !groups.every(([p]) => st.files.has(p))) return null;
+  const volumes = [];
+  for (const [p, gz] of groups) volumes.push({ path: p, gz, bytes: await readSiteFile(ctx, container, p, st.files.get(p)) });
+  return { groups, volumes };
+}
+
+/** 站点名所属的链（名字里的区号：无 = BNB，2 = X Layer，3 = Base） */
+export function chainKeyOf(input) {
+  const p = parseInput(String(input).trim().replace(/^(web\+)?tape:\/\//i, '').split('/')[0]);
+  const area = p.area ?? null;
+  const c = NETWORKS.find((n) => (n.area ?? null) === area);
+  if (!c) throw new Error('无法识别站点所在的链：' + input);
+  return chainById(c.chainId).key;
 }
 
 export async function gasPriceOf(ctx) {

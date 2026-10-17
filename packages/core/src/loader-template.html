@@ -64,24 +64,29 @@
     }
     return gz ? gunzip(u8) : Promise.resolve(u8);
   };
-  var ingest = function (inner) {
+  // 按卷序依次合入（增量卷排在后面，覆盖同名文件）；.tpk-del.txt 列出这一卷删除的路径
+  var ingest = async function (inner) {
     var parsed = parseTpk(inner);
-    parsed[0].forEach(function (e) {
-      files.set(e[0], new Blob([inner.subarray(parsed[1] + e[1], parsed[1] + e[1] + e[2])]));
-    });
+    for (var i = 0; i < parsed[0].length; i++) {
+      var e = parsed[0][i], b = new Blob([inner.subarray(parsed[1] + e[1], parsed[1] + e[1] + e[2])]);
+      if (e[0] === '.tpk-del.txt') (await b.text()).split('\n').forEach(function (p) { files.delete(p); });
+      else files.set(e[0], b);
+    }
   };
+  // 下载 / 解压并行，合入按卷序
   Promise.all(E ? E.map(function (g) {
     var bin = atob(g[2]), u8 = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-    return take(u8, g[1], g[0]).then(ingest);
+    return take(u8, g[1], g[0]);
   }) : G.map(function (g) {
     return fetch((R ? R[1] : '') + g[0]).then(function (r) {
       if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
       return r.arrayBuffer();
     }).then(function (ab) {
       return take(new Uint8Array(ab), g[1], g[0]);
-    }).then(ingest);
-  })).then(function () {
+    });
+  })).then(async function (inners) {
+    for (var k = 0; k < inners.length; k++) await ingest(inners[k]);
     // 交棒给档案内的渲染段（blob 脚本：与站点脚本同一 CSP 前提，不引入 eval）
     var b = files.get('.tpk-boot.js');
     if (!b) throw new Error('no boot in bundle');

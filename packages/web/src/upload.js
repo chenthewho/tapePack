@@ -3,8 +3,9 @@
 
 import {
   chainContext, listContainers, resolveContainer, planUpload, uploadWithOperator,
-  refundOperator, operatorStatus, revokeOperator, operatorOf,
+  refundOperator, operatorStatus, revokeOperator, operatorOf, fetchBase,
 } from '@tapepack/core/src/onchain.mjs';
+import { assembleIncremental } from './pipeline.js';
 import { getAddress } from 'ethers';
 import { watchInjected, connectInjected, connectWalletConnect, restoreWalletConnect, wcProjectId, setWcProjectId } from './wallet.js';
 
@@ -198,11 +199,23 @@ async function refreshPlan() {
   S.plan = null;
   render();
   if (!S.project || !S.box?.opened || !S.conn) return;
-  const seq = ++S.planSeq, ctx = S.ctx;
-  $('projInfo').textContent = '正在与链上比对…';
+  const seq = ++S.planSeq, ctx = S.ctx, container = S.box.container;
   try {
-    const plan = await planUpload(ctx, S.box.container, S.project.outputs, { removeLeftovers: $('rmLeft').checked });
+    // 增量：容器里已有 TapePack 档案时，只把变化的文件打成增量卷（旧卷原样保留）
+    let outputs = S.project.outputs, inc = null;
+    if (S.project.prepared && !S.project.prepared.single) {
+      $('projInfo').textContent = '正在读取链上现有档案…';
+      const base = await fetchBase(ctx, container).catch(() => null);
+      if (seq !== S.planSeq || ctx !== S.ctx) return;
+      if (base) {
+        inc = await assembleIncremental(S.project.prepared, base);
+        if (inc.outputs) outputs = inc.outputs;
+      }
+    }
+    $('projInfo').textContent = '正在与链上比对…';
+    const plan = await planUpload(ctx, container, outputs, { removeLeftovers: $('rmLeft').checked });
     if (seq !== S.planSeq || ctx !== S.ctx) return;
+    plan.inc = inc;
     S.plan = plan;
   } catch (e) {
     if (seq === S.planSeq) $('projInfo').textContent = '比对失败：' + (e.message || e);
@@ -217,6 +230,9 @@ function planText(p) {
   parts.push(`约 ${fmtNative(p.costWei)} ${S.ctx.currency}`);
   let s = parts.join(' · ');
   if (p.skipped.length) s += `（${p.skipped.length} 个未变化，跳过）`;
+  // 增量说明：只有变化的站点文件进增量卷；压实时说明原因
+  if (p.inc?.mode === 'delta') s += `。增量更新：站点里 ${p.inc.stats.changed.length} 个文件有变化${p.inc.stats.removed.length ? `、删除 ${p.inc.stats.removed.length} 个` : ''}，打成增量卷 d${p.inc.stats.delta}`;
+  else if (p.inc?.mode === 'full' && /压实/.test(p.inc.reason || '')) s += `。${p.inc.reason}`;
   return s;
 }
 

@@ -31,7 +31,8 @@ export function splitBigFiles(files, threshold = 7_800_000) {
  * 每卷编码后必须 ≤ MAX_CHAIN_FILE；文本卷超限时把末尾文件挪到下一卷重编（gzip 体积无法精确预算）。
  * 卷名：文本 g0.tpk, g0b.tpk, g0c…；存储 g1.tpk, g1b…；只有存储组时存储组用 g0。
  * @param {object[]} files 已分片、已优化的站点文件
- * @param {{ gzip?: (u8: Uint8Array) => Promise<Uint8Array>, textBudget?: number, storedBudget?: number }} [opts]
+ * @param {{ gzip?: (u8: Uint8Array) => Promise<Uint8Array>, textBudget?: number, storedBudget?: number, names?: { text: string, stored: string } }} [opts]
+ *   names：卷名前缀（缺省 g0 / g1；增量卷用 d<N> / d<N>s，见 incremental.mjs）
  *   gzip 必须提供（Node：tpk.mjs 的 encodeTpkGzip；浏览器：CompressionStream 封装）
  */
 export async function buildOutputs(files, opts = {}) {
@@ -40,6 +41,7 @@ export async function buildOutputs(files, opts = {}) {
   const outputs = [], groups = [];
 
   const volName = (base, i) => (i === 0 ? `${base}.tpk` : `${base}${String.fromCharCode(97 + i)}.tpk`);
+  const names = opts.names || { text: 'g0', stored: 'g1' };
 
   // 文本组先行（构建顺序即产物顺序：g0 起；超限则把桶尾文件下沉到下一桶重编）
   if (text.length) {
@@ -60,14 +62,14 @@ export async function buildOutputs(files, opts = {}) {
       }
       if (encoded.length > MAX_CHAIN_FILE) throw new Error(`文本卷超限且无法再分（单文件压缩后仍 > 8.4MB）`);
       buckets[bi] = bucket; // 可能已变小
-      outputs.push({ path: volName('g0', bi), bytes: encoded, group: 'text' });
-      groups.push([volName('g0', bi), 1]);
+      outputs.push({ path: volName(names.text, bi), bytes: encoded, group: 'text' });
+      groups.push([volName(names.text, bi), 1]);
     }
   }
 
   // 存储组：按原始字节贪心装箱（编码近似恒等，预算可靠）
   if (stored.length) {
-    const base = text.length ? 'g1' : 'g0';
+    const base = opts.names ? names.stored : text.length ? 'g1' : 'g0';
     const budget = opts.storedBudget ?? 8_000_000;
     let vol = [], volBytes = 0, vi = 0;
     for (const f of stored) {

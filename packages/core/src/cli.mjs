@@ -1,6 +1,6 @@
 // tapepack CLI：pack / estimate / plan / inspect / diff
 // 用法：
-//   node cli.mjs pack <siteDir> <outDir> [--preset balanced|fast|max] [--single]
+//   node cli.mjs pack <siteDir> <outDir> [--preset balanced|fast|max] [--single] [--base-dir <上次产物> | --base <站点名>]
 //   node cli.mjs estimate <dir> [--chain all|bnb,xlayer,base] [--native-usd bnb=600,base=3500]
 //   node cli.mjs plan <outDir> --container 0x...
 //   node cli.mjs inspect <链上名字|容器地址>
@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { pack, readSite } from './pack.mjs';
+import { pack, readSite, baseFromDir } from './pack.mjs';
 import { estimateReport, compareChains } from './estimate.mjs';
 import { buildDeployPlan, planToJson } from './deploy-plan.mjs';
 import { CHAINS, chainByKey } from './chains.mjs';
@@ -31,7 +31,17 @@ function dirFiles(dir) {
 
 if (cmd === 'pack' && a && b) {
   const preset = arg('--preset') || 'balanced';
+  // 增量基准：--base-dir 上次的产物目录，或 --base 链上站点名（读链上现有档案）。须在 pack 清空输出目录前读入
+  let base = null;
+  if (arg('--base-dir')) base = baseFromDir(arg('--base-dir'));
+  else if (arg('--base')) {
+    const { chainContext, chainKeyOf, resolveContainer, fetchBase } = await import('./onchain.mjs');
+    const ctx = chainContext(chainKeyOf(arg('--base')));
+    base = await fetchBase(ctx, (await resolveContainer(ctx, arg('--base'))).container);
+    if (!base) console.error('链上没有可增量的 TapePack 档案，按整体打包');
+  }
   const { report } = await pack(a, b, {
+    base,
     preset,
     single: process.argv.includes('--single'),
     lossyImageAsWebp: process.argv.includes('--lossy-webp'),

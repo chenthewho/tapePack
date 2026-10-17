@@ -13,8 +13,11 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { pack } from '../packages/core/src/pack.mjs';
 import {
-  chainContext, resolveContainer, planUpload, uploadWithOperator, refundOperator, operatorStatus, memoryKeyStore,
+  chainContext, resolveContainer, planUpload, uploadWithOperator, refundOperator, operatorStatus, memoryKeyStore, fetchBase,
 } from '../packages/core/src/onchain.mjs';
+import { baseFromDir } from '../packages/core/src/pack.mjs';
+import { archiveState } from '../packages/core/src/incremental.mjs';
+import { gunzipSync } from 'node:zlib';
 
 const RPC = process.argv[2] || 'http://127.0.0.1:8547';
 const HOLDER = process.argv[3] || '0xf64be6a1975af587c8883271ec46f72960cee7f3';
@@ -101,6 +104,28 @@ const st = await operatorStatus(ctx, keys);
 const rec = await refundOperator({ ctx, keys, to: HOLDER });
 assert.ok(rec.refunded > 0n && (await balance(lost.address)) === 0n);
 console.log('找回：临时钱包', fmt(st.balance), '→ 退回', fmt(rec.refunded), '✓');
+
+// —— 5) 增量更新：v1 全量上链 → 改一页 → 以链上现有档案为基准，只传增量卷 + 入口 → 读回核对 ——
+plan = await planUpload(ctx, site.container, outputs);
+if (plan.calls.length) await uploadWithOperator({ ctx, wallet, holder: HOLDER, plan, keys });
+fs.appendFileSync(path.join(tmp, 'site/page2.html'), '\n<p>incremental v2</p>\n');
+const base = await fetchBase(ctx, site.container);
+assert.ok(base && base.groups.length >= 2, '应能从链上读出卷表与各卷');
+const { report: rep2 } = await pack(path.join(tmp, 'site'), path.join(tmp, 'out2'), { base });
+assert.equal(rep2.incremental.mode, 'delta', JSON.stringify(rep2.incremental));
+const outputs2 = fs.readdirSync(path.join(tmp, 'out2')).filter((n) => !n.startsWith('tpack-'))
+  .map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(tmp, 'out2', n))) }));
+const plan2 = await planUpload(ctx, site.container, outputs2);
+assert.ok(!plan2.todo.some((p) => /^g\d/.test(p)), '旧卷不应重传：' + plan2.todo);
+assert.ok(plan2.todo.some((p) => /^d\d/.test(p)), '应上传增量卷');
+const fullBytes = outputs.reduce((s, o) => s + o.bytes.length, 0);
+console.log('增量：只传', plan2.todo, plan2.bytes, 'B（整站', fullBytes, 'B）；变化', rep2.incremental.changed);
+await uploadWithOperator({ ctx, wallet, holder: HOLDER, plan: plan2, keys });
+const gunzip = async (u8) => new Uint8Array(gunzipSync(u8));
+const onChain = await archiveState((await fetchBase(ctx, site.container)).volumes, { gunzip });
+const local = await archiveState(baseFromDir(path.join(tmp, 'out2')).volumes, { gunzip });
+assert.deepEqual([...onChain.files.entries()].map(([p, x]) => p + x.sha).sort(), [...local.files.entries()].map(([p, x]) => p + x.sha).sort());
+console.log('增量上链后读回：站点', onChain.files.size, '个文件与本地 v2 逐一一致 ✓');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('分叉链端到端：全部通过');
