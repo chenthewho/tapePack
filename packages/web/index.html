@@ -69,6 +69,8 @@ a{color:#111111}a:hover{color:#F04D12}
 .tp-dp{display:grid;grid-template-columns:minmax(0,1fr) 340px}
 .tp-dp-side{border-left:1px solid rgba(17,17,17,.12)}
 .tp-dp-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.tp-dp-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:640px){.tp-dp-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .tp-dp-row{display:grid;grid-template-columns:32px minmax(0,1fr) 48px 120px 76px;gap:10px}
 @media (max-width:900px){.tp-dp{grid-template-columns:minmax(0,1fr)}.tp-dp-side{border-left:0;border-top:1px solid rgba(17,17,17,.12)}}
 @media (max-width:560px){.tp-dp-3{grid-template-columns:minmax(0,1fr)}.tp-dp-row{grid-template-columns:26px minmax(0,1fr) 34px 64px}.tp-dp-gas{display:none}}
@@ -422,6 +424,7 @@ a{color:#111111}a:hover{color:#F04D12}
               <div style="height: 24px; margin-top: 8px; background: #262624"><div class="tp-grow" style="height: 24px; width: {{wbBarW}}; background: #F04D12"></div></div>
             </div>
             <div style="font-family: var(--mono); font-size: 12px; color: #B3B2AC">{{x.gasLess}} −{{wbGasPct}} · {{x.deployNote}}</div>
+            <div style="font-size: 12px; line-height: 1.6; color: #B3B2AC">{{x.feeHint}}</div>
           </div>
           <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 32px">
             <button type="button" onClick="{{wbDeploy}}" class="tp-cta" style="flex: 2 1 220px; min-height: 54px; padding: 0 24px; background: #F04D12; color: #111111; border: 1.5px solid #EFEEEA; border-radius: 2px; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .08em">{{x.signUpload}}</button>
@@ -529,7 +532,7 @@ a{color:#111111}a:hover{color:#F04D12}
       </div>
       <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 36px">
         <sc-if value="{{adGain}}"><button type="button" onClick="{{deploy}}" class="tp-cta" style="min-height: 54px; padding: 0 28px; background: #F04D12; color: #111111; border: 1.5px solid #EFEEEA; border-radius: 2px; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .1em">{{deployLabel}}</button></sc-if>
-        <span style="font-family: var(--mono); font-size: 11px; color: #B3B2AC">{{deployNote}}</span>
+        <span style="font-family: var(--mono); font-size: 11px; line-height: 1.6; color: #B3B2AC">{{deployNote}}<br>{{x.feeHint}}</span>
       </div>
       <div style="margin-top: 28px; padding-top: 14px; border-top: 1px solid #3A3A38">
         <button type="button" onClick="{{adToggleDetail}}" aria-expanded="{{adDetailOpen}}" aria-controls="ad-detail" style="padding: 6px 0; border: 0; background: transparent; color: #EFEEEA; font-family: var(--mono); font-size: 12px; letter-spacing: .06em">{{adDetailLabel}}</button>
@@ -668,6 +671,17 @@ a{color:#111111}a:hover{color:#F04D12}
                     <div class="tp-dp-row" style="padding: 12px 4px; font-weight: 600"><span></span><span>{{x.total}}</span><span>{{dpPlanTotal.chunks}}</span><span class="tp-dp-gas">{{dpPlanTotal.gas}}</span><span>{{dpPlanTotal.usd}}</span></div>
                   </div>
                 </sc-if>
+                <sc-if value="{{dpFeeOn}}">
+                  <div aria-label="{{x.feeHead}}" style="border: 1.5px solid #111111; background: #F7F6F3; padding: 14px 16px">
+                    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-family: var(--mono); font-size: 11px; letter-spacing: .08em; color: #5F5E5A"><b style="color: #111111">{{x.feeHead}}</b><span>{{dpFeeMode}}</span></div>
+                    <div style="margin-top: 8px; font-family: var(--mono); font-size: 13px">
+                      <sc-for list="{{dpFeeRows}}" as="r">
+                        <div style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 7px 0; border-bottom: 1px solid rgba(17,17,17,.1); font-weight: {{r.w}}"><span style="overflow-wrap: anywhere">{{r.k}}</span><span style="text-align: right">{{r.val}}</span></div>
+                      </sc-for>
+                    </div>
+                    <p style="margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: #5F5E5A; overflow-wrap: anywhere">{{dpFeeNote}}</p>
+                  </div>
+                </sc-if>
                 <p style="margin: 0; font-size: 14px; line-height: 1.7; color: #5F5E5A">{{dpPlanNote}}</p>
                 <sc-if value="{{dpLeft}}">
                   <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.6; cursor: pointer"><input type="checkbox" checked="{{dpRmLeft}}" onChange="{{dpToggleRm}}" style="width: 16px; height: 16px; margin: 3px 0 0; accent-color: #111111"><span style="overflow-wrap: anywhere">{{dpLeftLabel}}</span></label>
@@ -718,8 +732,9 @@ a{color:#111111}a:hover{color:#F04D12}
                 <code style="flex: 1 1 220px; font-family: var(--mono); font-size: clamp(16px, 2vw, 20px); font-weight: 600; overflow-wrap: anywhere">{{dpUrl}}</code>
                 <button type="button" onClick="{{dpCopy}}" style="min-height: 38px; padding: 0 14px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 11px">{{x.copy}}</button>
               </div>
-              <div class="tp-dp-3" style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">
+              <div class="tp-dp-4" style="font-family: var(--mono); font-size: 11px; color: #5F5E5A">
                 <div>{{x.spentLabel}}<b style="display: block; margin-top: 6px; font-size: 22px; color: #111111">{{dpSpent}}</b><span style="display: block; margin-top: 4px">{{dpSpentNative}}</span></div>
+                <div>{{x.doneFee}}<sc-if value="{{dpFeeHasLink}}"><a href="{{dpFeeLink}}" target="_blank" rel="noopener" style="display: block; margin-top: 6px; font-size: 15px; font-weight: 700; color: #111111; text-decoration: none; overflow-wrap: anywhere">{{dpFeePaid}} ↗</a></sc-if><sc-if value="{{dpFeeNoLink}}"><b style="display: block; margin-top: 6px; font-size: 15px; color: #111111">{{dpFeePaid}}</b></sc-if></div>
                 <div>{{x.savedLabel}}<b style="display: block; margin-top: 6px; font-size: 22px; color: #111111">{{dpSaved}}</b></div>
                 <div>{{x.txLabel}}<a href="{{dpTxLink}}" target="_blank" rel="noopener" style="display: block; margin-top: 6px; font-size: 22px; font-weight: 700; color: #111111; text-decoration: none">{{dpTxs}}</a></div>
               </div>
@@ -750,6 +765,7 @@ a{color:#111111}a:hover{color:#F04D12}
             <dt style="color: #6B6A66">{{x.sumTarget}}</dt><dd style="margin: 0; text-align: right; overflow-wrap: anywhere">{{dpTarget}}</dd>
             <dt style="color: #6B6A66">Gas</dt><dd style="margin: 0; text-align: right">{{dpGas}}</dd>
             <dt style="color: #6B6A66">{{x.sumFee}}</dt><dd style="margin: 0; text-align: right">{{dpCost}}</dd>
+            <dt style="color: #6B6A66">{{x.sumSvc}}</dt><dd style="margin: 0; text-align: right">{{dpSvc}}</dd>
             <dt style="color: #6B6A66">{{x.sumSig}}</dt><dd style="margin: 0; text-align: right; font-weight: 600">{{dpSigCount}}</dd>
           </dl>
           <sc-if value="{{dpCanBack}}"><button type="button" onClick="{{dpBack}}" class="tp-line" style="min-height: 44px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">{{x.backBtn}}</button></sc-if>

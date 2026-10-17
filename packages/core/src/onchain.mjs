@@ -384,8 +384,9 @@ async function holderSend(ctx, eip1193, holder, tx, signal) {
  * @param {{ load, save, clear }} p.keys 临时钥匙存取
  * @param {(e: object) => void} [p.onEvent] 进度事件：operator:fund / funded / authorise / authorised / tx / file / refund / done
  * @param {AbortSignal} [p.signal] 取消：当前这笔确认后停止，并照常退款
+ * @param {{ to: string, wei: bigint }} [p.fee] 服务费（fee.mjs）：并进充值额；全部写完后由临时钱包转给 to，中断 / 停止不收
  */
-export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEvent = () => {}, signal }) {
+export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEvent = () => {}, signal, fee: svc = null }) {
   holder = getAddress(holder);
   const container = plan.container;
   const canEditHolder = (await read(ctx, ctx.registry, I.registry, 'canEdit', [container, holder]))[0];
@@ -396,12 +397,15 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
   if (!pk) { pk = Wallet.createRandom().privateKey; keys.save(ctx.chainId, pk); }
   const op = new Wallet(pk);
   const gasPrice = await gasPriceOf(ctx);
-  const result = { operator: op.address, txs: [], funded: 0n, refunded: 0n, uploaded: [] };
+  const result = { operator: op.address, txs: [], funded: 0n, refunded: 0n, uploaded: [], completed: false, feePaid: 0n, feeHash: '' };
 
   try {
     // 2) 充值：需要额 = 计划费用 ×1.3 + 退款手续费；不足才充，额外多充一点缓冲
     const refundCost = 21_000n * gasPrice + 2n * (await l1FeeOf(ctx, { to: holder, value: 1n, gasPrice, gasLimit: 21_000 }));
-    const need = (plan.costWei * 13n) / 10n + refundCost;
+    // 服务费：费用本身 + 转账手续费，一并预留在临时钱包里（全程不动用，写完才转出）
+    const svcWei = svc && svc.wei > 0n ? BigInt(svc.wei) : 0n;
+    const reserve = refundCost + (svcWei ? svcWei + refundCost : 0n);
+    const need = (plan.costWei * 13n) / 10n + reserve;
     const bal = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
     if (bal < need) {
       const amount = need - bal + (FUND_BUFFER[ctx.key] || 0n);
@@ -436,9 +440,9 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
       const gasLimit = (est * 12n) / 10n;
       const fee = gasLimit * gasPrice + (await l1FeeOf(ctx, { to: ctx.registry, data: c.data, gasPrice, gasLimit }));
       const balNow = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
-      if (balNow < fee + refundCost) {
+      if (balNow < fee + reserve) {
         // 实际 gas 高于计划：请主钱包补一次（与充值同样的确认）
-        const amount = fee + refundCost - balNow + (FUND_BUFFER[ctx.key] || 0n);
+        const amount = fee + reserve - balNow + (FUND_BUFFER[ctx.key] || 0n);
         onEvent({ t: 'operator:fund', address: op.address, amount, topUp: true });
         const h = await holderSend(ctx, wallet, holder, { to: op.address, value: amount, gas: 21_000n }, signal);
         result.funded += amount; result.txs.push(h);
@@ -457,16 +461,31 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
         result.uploaded.push(c.path);
         onEvent({ t: 'file', done: result.uploaded.length, total: plan.todo.length, path: c.path });
       }
+      if (i === total - 1) result.completed = true;
+    }
+    // 5) 服务费：全部写完才收；转账失败不影响上传结果（余额随退款一起退回，等于没收）
+    if (svcWei && result.completed && !signal?.aborted) {
+      try {
+        onEvent({ t: 'fee', to: svc.to, amount: svcWei });
+        const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: getAddress(svc.to), value: svcWei, gasPrice, gasLimit: 21_000n });
+        const hash = Transaction.from(raw).hash;
+        try { await ctx.rpc.call('eth_sendRawTransaction', [raw]); }
+        catch (e) { if (!/already known|known transaction/i.test(String(e.message))) throw e; }
+        await waitReceipt(ctx, hash);
+        nonce++; result.txs.push(hash);
+        result.feePaid = svcWei; result.feeHash = hash;
+        onEvent({ t: 'fee:paid', amount: svcWei, hash });
+      } catch (e) { onEvent({ t: 'fee:failed', error: String(e.message || e) }); }
     }
   } finally {
-    // 5) 退款：余额 − (21000×gasPrice + 2×L1 费) 转回主钱包；不够付手续费就直接删钥匙（TapeCode 同款）
+    // 6) 退款：余额 − (21000×gasPrice + 2×L1 费) 转回主钱包；不够付手续费就直接删钥匙（TapeCode 同款）
     try {
       const r = await refundOperator({ ctx, keys, to: holder, onEvent });
       result.refunded = r.refunded;
     } catch (e) { onEvent({ t: 'refund:failed', error: String(e.message || e) }); }
   }
 
-  // 6) 读链复核：已上传文件的 SHA-256 与本地一致
+  // 7) 读链复核：已上传文件的 SHA-256 与本地一致
   const infos = await multicall(ctx, result.uploaded.map((p) => ({ target: ctx.registry, callData: I.registry.encodeFunctionData('fileInfo', [container, p]) })));
   result.verified = result.uploaded.map((p, i) => ({ path: p, ok: (dec(I.registry, 'fileInfo', infos[i])?.sha256Hash || '').toLowerCase() === plan.sha[p] }));
   result.spent = result.funded - result.refunded;

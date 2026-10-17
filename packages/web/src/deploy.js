@@ -10,7 +10,7 @@ import {
   refundOperator, operatorStatus, fetchBase,
 } from '@tapepack/core/src/onchain.mjs';
 import { chainByKey, nativeUsdOf } from '@tapepack/core/src/chains.mjs';
-import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
+import { serviceFee, FEE_CAP_USD, FEE_FREE_BELOW_USD } from '@tapepack/core/src/fee.mjs';
 import { assembleIncremental } from './pipeline.js';
 import { watchInjected, connectInjected, connectWalletConnect, restoreWalletConnect, wcProjectId } from './wallet.js';
 import { fmtBytes, fmtUsd } from './workbench.js';
@@ -206,6 +206,10 @@ export function dpController(comp) {
       if (seq !== S.planSeq) return;
       plan.inc = inc;
       plan.outputs = outputs;
+      // 服务费按本次节省额计（增量更新单独计）；没有要写的交易就不收
+      plan.svc = plan.calls.length && S.project.rawFiles
+        ? serviceFee({ chainKey: ctx.key, gasPrice: plan.gasPrice, nativeUsd: nativeUsdOf(chainByKey(ctx.key)), rawFiles: S.project.rawFiles, outputs, inc })
+        : null;
       S.plan = plan;
       set({ planBusy: false, planMsg: '', plan: viewOf(plan, ctx) });
     } catch (e) {
@@ -223,13 +227,16 @@ export function dpController(comp) {
       rows.push({ op: c.op, path: c.path, size: c.op === 'putFile' && o ? o.bytes.length : null, chunks: 1, gas: BigInt(c.gasEstimate) });
     }
     const l1Per = p.calls.length ? p.l1Fee / BigInt(p.calls.length) : 0n;
-    const raw = S.project.rawFiles ? estimateGasForFiles(S.project.rawFiles) : null;
+    const f = p.svc;
     return {
       calls: p.calls.length, files: p.todo.length, skipped: p.skipped.length, leftovers: p.leftovers,
       gas: p.gas.toString(), costWei: p.costWei.toString(), usd: usdOf(ctx.key, p.costWei),
       rows: rows.map((r) => ({ ...r, gas: r.gas.toString(), usd: usdOf(ctx.key, r.gas * gp + l1Per * BigInt(r.chunks)) })),
       inc: p.inc ? { mode: p.inc.mode, reason: p.inc.reason || '', changed: p.inc.stats?.changed?.length || 0, removed: p.inc.stats?.removed?.length || 0, delta: p.inc.stats?.delta || 0 } : null,
-      raw: raw ? { calls: raw.calls, gas: raw.gasTotal, usd: usdOf(ctx.key, BigInt(raw.gasTotal) * gp) } : null,
+      fee: f ? {
+        mode: f.mode, rawCount: f.rawCount, rawUsd: usdOf(ctx.key, f.rawGas * gp), packedUsd: usdOf(ctx.key, f.packedGas * gp), savedUsd: f.savedUsd,
+        feeUsd: f.feeUsd, feeNative: fmtNative(f.feeWei) + ' ' + ctx.currency, free: f.free, capped: f.capped, to: f.to,
+      } : null,
       fallback: p.fallbackChange ? p.fallbackChange.to : '',
     };
   }
@@ -245,6 +252,7 @@ export function dpController(comp) {
       { id: 'fund', kind: 'fund', status: 'wait', hash: '' },
       { id: 'auth', kind: 'auth', status: 'wait', hash: '' },
       ...get().plan.rows.map((r, i) => ({ id: 'f' + i, kind: 'file', path: r.path, op: r.op, chunks: r.chunks, gas: r.gas, status: 'wait', hash: '', sent: 0 })),
+      ...(plan.svc && plan.svc.feeWei > 0n ? [{ id: 'svc', kind: 'svc', status: 'wait', hash: '', amount: fmtNative(plan.svc.feeWei) + ' ' + ctx.currency }] : []),
     ];
     set({ step: 3, run: { status: 'run', rows, filesDone: 0, err: '', cancelling: false, amount: '' }, done: null, notice: '' });
     const upd = (id, patch) => { const r = get().run; set({ run: { ...r, rows: r.rows.map((x) => (x.id === id ? { ...x, ...patch } : x)) } }); };
@@ -252,6 +260,7 @@ export function dpController(comp) {
     try {
       const res = await uploadWithOperator({
         ctx, wallet: S.conn.provider, holder: S.conn.account, plan, keys, signal: S.abort.signal,
+        fee: plan.svc && plan.svc.feeWei > 0n ? { to: plan.svc.to, wei: plan.svc.feeWei } : null,
         onEvent: (e) => {
           if (e.t === 'operator:fund') upd('fund', { status: 'sign', amount: fmtNative(e.amount) + ' ' + ctx.currency });
           else if (e.t === 'operator:funded') upd('fund', { status: 'done', hash: e.hash });
@@ -264,21 +273,29 @@ export function dpController(comp) {
             const r = fileRow(e.path);
             if (r) upd(r.id, { status: 'done' });
             set({ run: { ...get().run, filesDone: e.done } });
-          } else if (e.t === 'refund') set({ run: { ...get().run, refund: fmtNative(e.amount) + ' ' + ctx.currency } });
+          } else if (e.t === 'fee') upd('svc', { status: 'run' });
+          else if (e.t === 'fee:paid') upd('svc', { status: 'done', hash: e.hash });
+          else if (e.t === 'fee:failed') upd('svc', { status: 'skip', failed: true });
+          else if (e.t === 'refund') set({ run: { ...get().run, refund: fmtNative(e.amount) + ' ' + ctx.currency } });
         },
       });
       // 主钱包不需要签的步骤（余额够 / 授权仍有效）标成「跳过」
       const r0 = get().run;
       set({ run: { ...r0, status: 'done', rows: r0.rows.map((x) => (x.kind !== 'file' && x.status === 'wait' ? { ...x, status: 'skip' } : x)) } });
       const box = get().boxes.find((b) => b.container === plan.container);
-      const raw = get().plan?.raw;
+      const fv = get().plan?.fee;
       const spentUsd = usdOf(ctx.key, res.spent);
+      const paid = res.feePaid > 0n;
       set({
         step: res.uploaded.length || !plan.todo.length ? 4 : 3,
         done: {
           name: box?.name || '', url: 'tape://' + (box?.name || '') + '/', gateway: box?.name ? gatewayUrl(box.name) : '',
           spent: fmtNative(res.spent) + ' ' + ctx.currency, spentUsd: fmtUsd(spentUsd),
-          saved: raw ? fmtUsd(Math.max(0, raw.usd - spentUsd)) : '—',
+          // 比原样上传省（已扣服务费）：同一估算模型下的节省额 − 实收服务费
+          saved: fv ? fmtUsd(Math.max(0, fv.savedUsd - (paid ? usdOf(ctx.key, res.feePaid) : 0))) : '—',
+          fee: paid ? fmtUsd(usdOf(ctx.key, res.feePaid)) + ' · ' + fmtNative(res.feePaid) + ' ' + ctx.currency : '',
+          feeLink: paid ? ctx.explorer + '/tx/' + res.feeHash : '',
+          feeFree: !!fv?.free,
           txs: res.txs.length, txLink: ctx.explorer + '/address/' + res.operator,
           verified: res.verified.length ? res.verified.every((v) => v.ok) : null,
           bad: res.verified.filter((v) => !v.ok).map((v) => v.path),
@@ -398,6 +415,7 @@ export function dpVals(comp, x, act) {
   v.dpTarget = box ? box.name + (p?.inc?.mode === 'delta' ? ' · ' + x.incDiff : '') : '—';
   v.dpGas = p ? fmtGas(p.gas) : '—';
   v.dpCost = p ? '≈ ' + fmtUsd(p.usd) : '—';
+  v.dpSvc = p?.fee ? (p.fee.free ? x.feeFree : fmtUsd(p.fee.feeUsd)) : '—';
   const signs = d.run ? d.run.rows.filter((r) => r.kind !== 'file' && r.status === 'done').length : 0;
   v.dpSigCount = d.run ? x.sigCount(signs) : x.sigPlan;
   v.dpReel = d.run?.status === 'run' ? 'tp-spin-run' : 'tp-spin-slow';
@@ -426,11 +444,21 @@ export function dpVals(comp, x, act) {
     if (p.inc?.mode === 'delta') notes.push(x.incNote(p.inc.changed, p.inc.removed, p.inc.delta));
     else if (p.inc?.mode === 'full' && /压实/.test(p.inc.reason)) notes.push(p.inc.reason);
     if (p.skipped) notes.push(x.skippedN(p.skipped));
-    if (p.raw && p.calls) {
-      const more = Math.round((Number(p.raw.gas) / Number(p.gas) - 1) * 100);
-      if (more > 0) notes.push(x.rawCompare(p.raw.calls, more));
+    // 收费明细
+    const f = p.fee;
+    v.dpFeeOn = !!f;
+    if (f) {
+      v.dpFeeRows = [
+        { k: f.mode === 'delta' ? x.feeRawDelta(f.rawCount) : x.feeRaw, val: '≈ ' + fmtUsd(f.rawUsd) },
+        { k: f.mode === 'delta' ? x.feePackedDelta : x.feePacked, val: '≈ ' + fmtUsd(f.packedUsd) },
+        { k: x.feeSaved, val: '≈ ' + fmtUsd(f.savedUsd), strong: true },
+        { k: x.feeLine(Math.round(FEE_CAP_USD), FEE_FREE_BELOW_USD), val: f.free ? x.feeFree : (fmtUsd(f.feeUsd) + ' · ' + f.feeNative + (f.capped ? ' · ' + x.feeCapped : '')), strong: true },
+        { k: x.feeChain, val: '≈ ' + fmtUsd(p.usd) },
+        { k: x.feeTotal, val: '≈ ' + fmtUsd(p.usd + (f.free ? 0 : f.feeUsd)), strong: true },
+      ].map((r) => ({ ...r, w: r.strong ? '700' : '400' }));
+      v.dpFeeNote = f.free ? x.feeNoteFree : x.feeNote(short(f.to));
+      v.dpFeeMode = f.mode === 'delta' ? x.feeModeDelta : x.feeModeFull;
     }
-    notes.push(x.opNote);
     v.dpPlanNote = notes.join(' ');
     v.dpLeft = p.leftovers.length > 0;
     v.dpLeftLabel = x.rmLeft(p.leftovers.length, p.leftovers.slice(0, 4).join('、') + (p.leftovers.length > 4 ? '…' : ''));
@@ -451,8 +479,8 @@ export function dpVals(comp, x, act) {
     v.dpRunErrText = r.err === 'rejected' ? x.rejected : x.runFail + r.err;
     const link = (h) => (h ? act.txUrl(h) : '');
     v.dpRunRows = r.rows.filter((y) => y.kind === 'file' || y.status !== 'wait' || r.status === 'run').map((y) => {
-      const label = y.kind === 'fund' ? x.rowFund(y.amount || '') : y.kind === 'auth' ? x.rowAuth : y.path;
-      const sub = y.status === 'sign' ? x.stSign : y.status === 'run' ? x.stWrite(y.sent, y.chunks) : y.status === 'done' ? x.stDone : y.status === 'skip' ? x.stSkip : y.status === 'fail' ? (r.err === 'rejected' ? x.stRejected : x.stFail) : y.kind === 'file' ? '≈ ' + fmtGas(y.gas) + ' gas' : x.stMaybe;
+      const label = y.kind === 'fund' ? x.rowFund(y.amount || '') : y.kind === 'auth' ? x.rowAuth : y.kind === 'svc' ? x.rowSvc(y.amount) : y.path;
+      const sub = y.kind === 'svc' ? (y.status === 'done' ? x.stDone : y.failed ? x.svcFailed : y.status === 'run' ? x.svcSending : r.status === 'run' ? x.svcWait : x.svcNot) : y.status === 'sign' ? x.stSign : y.status === 'run' ? x.stWrite(y.sent, y.chunks) : y.status === 'done' ? x.stDone : y.status === 'skip' ? x.stSkip : y.status === 'fail' ? (r.err === 'rejected' ? x.stRejected : x.stFail) : y.kind === 'file' ? '≈ ' + fmtGas(y.gas) + ' gas' : x.stMaybe;
       return {
         label, sub, mark: y.status === 'done' ? '✓' : y.status === 'skip' ? '–' : y.status === 'fail' ? '✕' : '○',
         spin: y.status === 'sign' || y.status === 'run', noSpin: !(y.status === 'sign' || y.status === 'run'),
@@ -471,6 +499,10 @@ export function dpVals(comp, x, act) {
     v.dpSpent = o.spentUsd;
     v.dpSpentNative = o.spent + (o.refunded ? ' · ' + x.refundedNote(o.refunded) : '');
     v.dpSaved = o.saved;
+    v.dpFeePaid = o.fee ? o.fee : o.feeFree ? x.feeFree : x.svcNot;
+    v.dpFeeLink = o.feeLink;
+    v.dpFeeHasLink = !!o.feeLink;
+    v.dpFeeNoLink = !o.feeLink;
     v.dpTxs = x.txsN(o.txs);
     v.dpTxLink = o.txLink;
     v.dpGateway = o.gateway;
