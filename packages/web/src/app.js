@@ -98,6 +98,7 @@ export class Component extends DCLogic {
       secFaq: '常见问题',
       faqs: [
         ['压缩会影响网站功能吗？', '不会。压缩是无损的，产物在未修改的 TapeKit 下直接运行。已经压缩过的 wasm、视频几乎省不了。'],
+        ['支持哪些网站？单个 HTML 页面、Vue、React 都可以吗？', '都可以。单个 HTML 页面直接拖进来就能压缩；多页站点每个页面都能单独打开。Vue、React 等框架用 Vite 等工具构建后，把构建产物目录（如 dist/）拖进来即可，懒加载路由、组件样式、图片都已在 Vue 3 和 React 19 的真实项目上验证。前端路由在浏览器扩展和网关里可正常跳转；TapeKit 网页查看器只显示首页，这是查看器本身的限制。'],
         ['我的文件会传到你们的服务器吗？', '不会。压缩全部在你的浏览器里完成。TapePack 本身就整站部署在 DeWEB 上：每一个文件都存在链上，任何人都能按站点名逐字节读出、核对 SHA-256，每次更新都是一笔可追溯的链上交易。没有后端服务器，也就没有接收文件的地方——没有黑盒，透明可审查。'],
         ['省多少是怎么算的？', '费用由两部分组成：数据大小（每字节约 216 gas）和文件数量（每个文件约 7.7 万 gas 的固定开销）。TapePack 压缩体积、合并小文件，两部分一起降。gas 是链上的计费单位，按当时的 gas 价格和币价折算成钱，以实际交易为准。'],
         ['已经在链上的站点能用吗？', '能。输入站点地址读取链上文件，压缩后只重传变化的部分。'],
@@ -217,6 +218,7 @@ export class Component extends DCLogic {
       secFaq: 'FAQ',
       faqs: [
         ['Will compression break my site?', 'No. Compression is lossless and the output runs on unmodified TapeKit. Already-compressed wasm or video saves almost nothing.'],
+        ['What sites are supported? Single HTML pages, Vue, React?', 'All of them. Drop in a single HTML page and it compresses as-is; in multi-page sites every page opens on its own. For Vue, React and other frameworks, build with Vite or similar and drop in the output folder (e.g. dist/) — lazy-loaded routes, component styles and images are verified on real Vue 3 and React 19 apps. Client-side routing works in the browser extension and gateways; the TapeKit web viewer shows only the home page, a limitation of the viewer itself.'],
         ['Are my files sent to your servers?', 'No. Everything is compressed in your browser. TapePack itself is deployed entirely on DeWEB: every file lives on-chain, anyone can read it byte for byte by site name and check its SHA-256, and every update is a traceable on-chain transaction. There is no backend server, so there is nowhere for your files to go — no black box, fully transparent and auditable.'],
         ['How are the savings calculated?', 'Fees have two parts: data size (≈216 gas per byte) and file count (≈77,000 gas fixed cost per file). TapePack shrinks the data and merges small files, cutting both. Gas is the chain’s billing unit, converted to money at the current gas price and token price; actual transactions may vary.'],
         ['Does it work for sites already on-chain?', 'Yes. Enter the site address to read its on-chain files; after compression, only the parts that changed are re-uploaded.'],
