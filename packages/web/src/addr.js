@@ -5,7 +5,7 @@ import { getAddress } from 'ethers';
 import { chainContext, chainKeyOf, resolveContainer, siteState, readSiteFile } from '@tapepack/core/src/onchain.mjs';
 import { CHAINS } from '@tapepack/core/src/chains.mjs';
 import { packWeb, outputsToZip } from './pipeline.js';
-import { costRows, fmtBytes, fmtUsd, SITE_CAP, saveAs, artifactDesc, zipNameOf } from './workbench.js';
+import { costRows, fmtBytes, fmtUsd, SITE_CAP, saveAs, artifactDesc, zipNameOf, strategyText } from './workbench.js';
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const READERS = 4; // 并发读文件数（每个文件内部的分段读取另有并发）
@@ -168,6 +168,7 @@ export function adVals(comp, x, act) {
     v.adNewSize = fmtBytes(rep.output.bytes) + ' · ' + x.filesN(rep.output.files);
     v.adBarW = Math.max(1, Math.min(100, rep.output.ratio * 100)).toFixed(1) + '%';
     v.adShown = a.name;
+    v.adStrategy = strategyText(rep.layout?.strategy, x);
     // 压缩明细：链上原文件（剪枝的标出）与上链产物
     v.adDetailOpen = a.showDetail;
     v.adDetailLabel = x.adDetail + (a.showDetail ? ' ▴' : ' ▾');

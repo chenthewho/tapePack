@@ -6,6 +6,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { classifyLazy } from '../packages/core/src/firstscreen.mjs';
 import { buildOutputs, embedVolumes, renderLoaderHtml, renderEntries, renderBootJs, needsLazyRuntime, G_GZIP, G_LAZY, INDEX_PATH, BOOT_PATH } from '../packages/core/src/assemble.mjs';
 import { assembleArchive } from '../packages/core/src/archive.mjs';
+import { planLazy, strategyOptions, strategySummary } from '../packages/core/src/strategy.mjs';
 import { parseLoaderGroups, volumesOf, archiveState, resolveBaseFile } from '../packages/core/src/incremental.mjs';
 import { extractAll } from '../packages/core/src/tpk.mjs';
 
@@ -66,18 +67,18 @@ test('buildOutputs：首屏 / 延后各自成卷，卷表带标志，卷索引�
   assert.deepEqual(dl.groups.map((g) => g[0]), ['d2.tpk', 'd2s.tpk', 'd2l.tpk', 'd2m.tpk']);
 });
 
-test('embedVolumes：首屏卷要么全部内嵌（总量受限），要么只内嵌极小卷；延后卷、保留卷不内嵌；all 全部内嵌', () => {
+test('embedVolumes：首屏卷要么全部内嵌（总量受限），要么都不内嵌；延后卷、保留卷不内嵌；all 全部内嵌', () => {
   const o = (path, n, extra = {}) => ({ path, bytes: bin(n), ...extra });
   // 首屏 g0 + g1b 合计 7KB ≤ 10KB → 都内嵌；延后 g3 不内嵌
   const a = embedVolumes([o('g0.tpk', 6000), o('g1b.tpk', 1000), o('g3.tpk', 5000, { lazy: true })], [['g0.tpk', 1], ['g1b.tpk', 0], ['g3.tpk', 2]], { max: 10_000 });
   assert.deepEqual(a.groups.map((g) => !!g[2]), [true, true, false]);
   assert.deepEqual(a.outputs.map((x) => x.path), ['g3.tpk']);
   assert.equal(Buffer.from(a.groups[0][2], 'base64').length, 6000);
-  // 有一个首屏卷放不进（8KB + 6KB > 10KB）→ 都要读链，只内嵌极小的首屏卷（延后卷再小也不内嵌）
+  // 有一个首屏卷放不进（8KB + 6KB > 10KB）→ 反正要读链，一个都不内嵌（极小卷内嵌了也会在每次更新时随入口重传）
   const b = embedVolumes([o('g0.tpk', 6000), o('g1.tpk', 8000), o('g1b.tpk', 500), o('g3.tpk', 100, { lazy: true })], [['g0.tpk', 1], ['g1.tpk', 0], ['g1b.tpk', 0], ['g3.tpk', 2]], { max: 10_000 });
-  assert.deepEqual(b.embedded.map((x) => x.path), ['g1b.tpk']);
-  // 增量：沿用的旧首屏卷在链上（保留卷）→ 新的增量卷内嵌也不省时间，只内嵌极小的
-  const c = embedVolumes([o('g0.tpk', 3000, { keep: true }), o('d1.tpk', 2000)], [['g0.tpk', 1], ['d1.tpk', 1]], { max: 10_000 });
+  assert.equal(b.embedded.length, 0);
+  // 增量：沿用的旧首屏卷在链上（保留卷）→ 新的增量卷内嵌也不省时间
+  const c = embedVolumes([o('g0.tpk', 3000, { keep: true }), o('d1.tpk', 200)], [['g0.tpk', 1], ['d1.tpk', 1]], { max: 10_000 });
   assert.equal(c.embedded.length, 0);
   // 增量：旧首屏卷已内嵌 → 新增量卷一起内嵌（计入总量）
   const d = embedVolumes([o('d1.tpk', 2000)], [['g0.tpk', 1, 'A'.repeat(8000)], ['d1.tpk', 1]], { max: 10_000 });
@@ -85,7 +86,7 @@ test('embedVolumes：首屏卷要么全部内嵌（总量受限），要么只�
   assert.equal(embedVolumes([o('d1.tpk', 5000)], [['g0.tpk', 1, 'A'.repeat(8000)], ['d1.tpk', 1]], { max: 10_000 }).embedded.length, 0);
   const all = embedVolumes([o('g0.tpk', 6000), o('g1.tpk', 8000), o('d1.tpk', 50, { keep: true })], [['g0.tpk', 1], ['g1.tpk', 0], ['d1.tpk', 1]], { all: true });
   assert.deepEqual(all.outputs.map((x) => x.path), ['d1.tpk']); // 保留卷在链上，不内嵌
-  assert.equal(embedVolumes([o('g0.tpk', 6000)], [['g0.tpk', 1]], { max: 0 }).embedded.length, 0);
+  assert.equal(embedVolumes([o('g0.tpk', 600)], [['g0.tpk', 1]], { max: 0 }).embedded.length, 0);
 });
 
 test('入口：卷表（含 base64）可解析回来；引导段按卷表剥离延后 / 内嵌处理，四种组合均为合法脚本', async () => {
@@ -133,14 +134,14 @@ test('assembleArchive：有延后卷却配了不带延后支持的渲染段 → 
   const files = [f(BOOT_PATH, renderBootJs(template, [], { lazy: false })), f('index.html', '<img src="a.png">'), f('a.png', bin(20_000))];
   await assert.rejects(() => assembleArchive(files, io), /延后卷支持/);
   const ok = [f(BOOT_PATH, renderBootJs(template, [], { lazy: true })), ...files.slice(1)];
-  const r = await assembleArchive(ok, io);
+  const r = await assembleArchive(ok, { ...io, costRatio: Infinity });
   assert.deepEqual(r.groups.map((g) => [g[0], g[1], !!g[2]]), [['g0.tpk', 1, true], ['g3.tpk', 2, false]]);
 });
 
 test('增量：内嵌的旧卷随卷表沿用（不当链上文件保留），变化的图片进延后增量卷，按索引还原不下载延后卷', async () => {
   const boot = f(BOOT_PATH, renderBootJs(template, [], { lazy: true }));
   const v1 = [boot, f('index.html', '<img src="a.png"><img src="b.png">'), f('a.png', bin(20_000, 1)), f('b.png', bin(20_000, 2))];
-  const first = await assembleArchive(v1, io);
+  const first = await assembleArchive(v1, { ...io, costRatio: Infinity });
   assert.ok(first.groups[0][2], 'g0 内嵌');
   // 链上读回的形态：卷表从入口解析，延后卷只有路径（索引在内嵌的 g0 里）
   const html = renderLoaderHtml(template, v1, first.groups);
@@ -162,4 +163,51 @@ test('增量：内嵌的旧卷随卷表沿用（不当链上文件保留），�
   const vols = [...base.volumes, ...volumesOf(r.groups.slice(2)).map((v) => ({ ...v, bytes: v.bytes || r.outputs.find((o) => o.path === v.path)?.bytes || r.embedded.find((o) => o.path === v.path)?.bytes }))];
   const st2 = await archiveState(vols, io);
   assert.equal(st2.files.get('b.png').vol, 'd1m.tpk');
+});
+
+// —— 加载策略：按多花的 gas 占整站的比例，每个站点自动选 ——
+const rand = (n, seed) => { const u = new Uint8Array(n); let x = seed; for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) >>> 0; u[i] = x >>> 24; } return u; };
+const bootOf = (lazy) => f(BOOT_PATH, renderBootJs(template, [], { lazy }));
+
+test('planLazy：分卷不能让首屏变快、或多花的 gas 占比太高时不分；图片多的站点分卷', () => {
+  const small = [f('index.html', '<img src="a.png">'), f('a.png', rand(17_000, 1))];
+  const p1 = planLazy(small);
+  assert.equal(p1.reason, 'no-gain'); // 首屏最慢的一卷只少 14KB
+  assert.equal(p1.lazy, false);
+  const big = [f('index.html', '<img src="a.png"><img src="b.png">'), f('a.png', rand(300_000, 2)), f('b.png', rand(300_000, 3))];
+  const p2 = planLazy(big);
+  assert.equal(p2.reason, 'ok');
+  assert.ok(p2.on && p2.ratio < 0.01 && p2.lazy.has('a.png'));
+  const p3 = planLazy(big, { costRatio: 0.001 });
+  assert.equal(p3.reason, 'cost');
+  assert.ok(p3.ratio > 0.001 && p3.lazy === false);
+  assert.equal(planLazy(small, { costRatio: Infinity }).on, true);
+  assert.equal(planLazy(small, { lazy: false }).reason, 'off');
+  assert.equal(planLazy([f('index.html', '<p>x</p>')]).reason, 'none');
+  // 主包本来就比图片大（Vite 应用）：把图片挪走首屏也不会更快 → 不分；speed 档照分
+  const app = [f('index.html', '<script src="a.js"></script><img src="h.png">'), f('a.js', Array.from({ length: 30_000 }, (_, i) => 'v' + ((i * 7919) % 104729)).join(';')), f('h.png', rand(40_000, 5))];
+  assert.equal(planLazy(app).reason, 'no-gain');
+  assert.equal(planLazy(app, { costRatio: Infinity }).on, true);
+});
+
+test('首屏卷内嵌：多页小站多花的 gas 占比高 → 不内嵌；图片多的站点首屏卷小 → 内嵌', async () => {
+  const pages = (n) => Array.from({ length: n }, (_, i) => f(i ? `p${i}.html` : 'index.html', `<title>${i}</title><p>${'页面内容 '.repeat(200)}${i}</p>`));
+  const small = await assembleArchive([bootOf(false), ...pages(4)], io);
+  assert.equal(small.embedPlan.reason, 'cost');
+  assert.ok(small.embedPlan.ratio > 0.05);
+  assert.ok(!small.groups[0][2] && small.baseFile.size === 0 && !small.embedded.length, '首屏卷留作链上文件');
+  const big = await assembleArchive([bootOf(true), ...pages(4), f('a.png', rand(400_000, 4))], io);
+  assert.equal(big.embedPlan.reason, 'ok');
+  assert.ok(big.embedPlan.ratio < 0.01 && big.groups[0][2], '首屏卷内嵌');
+  assert.deepEqual([...big.baseFile], ['g0.tpk'], '多页：进 tpk-base.js');
+  assert.ok(big.groups.some((g) => g[0] === 'g3.tpk' && g[1] & G_LAZY && !g[2]));
+  // speed 档照旧内嵌；gas 档不内嵌
+  const speed = await assembleArchive([bootOf(false), ...pages(4)], { ...io, ...strategyOptions({ strategy: 'speed' }) });
+  assert.ok(speed.groups[0][2] && speed.embedPlan.reason === 'ok');
+  const gas = await assembleArchive([bootOf(true), ...pages(4), f('a.png', rand(400_000, 4))], { ...io, ...strategyOptions({ strategy: 'gas' }) });
+  assert.ok(!gas.groups[0][2] && gas.embedPlan.reason === 'off');
+  assert.deepEqual(strategyOptions({ strategy: 'gas' }), { mode: 'gas', lazy: false, embedMax: 0, costRatio: 0.05 });
+  assert.throws(() => strategyOptions({ strategy: 'fast' }), /auto/);
+  assert.equal(strategySummary('auto', { reason: 'none' }, small.embedPlan).priority, 'gas');
+  assert.equal(strategySummary('auto', { on: true, reason: 'ok', gas: 1, ratio: 0.001 }, big.embedPlan).priority, 'speed');
 });

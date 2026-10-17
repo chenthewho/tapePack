@@ -42,8 +42,6 @@ export const LAZY_TEXT_MIN = 16_000;
 export const LAZY_STORED_MIN = 16_000;
 /** 入口里内嵌的首屏卷（base64）总字节上限：小站省掉「入口 → 档案」这一次串行读链 */
 export const EMBED_MAX = 16_000;
-/** 极小卷（≤ 此字节数）总是内嵌：base64 多出的字节比一个链上文件的固定开销（约 77K gas）还少 */
-export const EMBED_TINY = 1024;
 export const DEFAULT_NAMES = Object.freeze({ text: 'g0', stored: 'g1', lazyText: 'g2', lazyStored: 'g3' });
 
 /**
@@ -149,11 +147,12 @@ export async function buildOutputs(files, opts = {}) {
  * （每次读链是「文件信息 + 内容」两轮多节点核对，公共节点上约 1 秒）。base64 多 1/3 字节，
  * 但少一个链上文件的固定开销（约 77K gas ≈ 360 字节）。
  * 首屏卷是并行取的，只要还有一个要读链，内嵌其余的就不省时间——所以要么全部首屏卷（含增量时沿用的旧卷）
- * 一起内嵌（总量 ≤ max），要么只内嵌极小的卷（≤ EMBED_TINY：base64 多出的字节比一个文件的固定开销还少，纯省 gas）。
+ * 一起内嵌（总量 ≤ max），要么都不内嵌。（只内嵌个别极小卷看似省掉一个文件，但内嵌的字节随入口在每次增量更新时重传，
+ * 更新一次就亏回去了。）
  * 延后卷不内嵌（--single 除外）：它们本来就不挡首屏，内嵌只会把它们变回首屏数据。
  * @param {Array<{ path, bytes, group, lazy?, keep? }>} outputs 卷产物（不含入口）
  * @param {Array<[string, number] | [string, number, string]>} groups 卷表（已内嵌的旧卷第 3 位是 base64）
- * @param {{ max?: number, all?: boolean }} [opts] all：全部内嵌（--single 单文件模式）；max = 0 只内嵌极小卷
+ * @param {{ max?: number, all?: boolean }} [opts] all：全部内嵌（--single 单文件模式）；max = 0 不内嵌
  * @returns {{ outputs: object[], groups: Array, embedded: object[] }} outputs 去掉已内嵌的卷；embedded 为本次内嵌的卷
  */
 export function embedVolumes(outputs, groups, opts = {}) {
@@ -168,7 +167,7 @@ export function embedVolumes(outputs, groups, opts = {}) {
   for (const g of groups) {
     const o = can(g);
     if (!o) continue;
-    if (opts.all || (!(g[1] & G_LAZY) && (allFit || o.bytes.length <= EMBED_TINY))) take.add(o);
+    if (opts.all || (allFit && !(g[1] & G_LAZY))) take.add(o);
   }
   const embedded = [...take];
   return {

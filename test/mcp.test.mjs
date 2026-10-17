@@ -92,6 +92,11 @@ test('产物目录：deploy.html / .DS_Store 等不算上链文件（以清单�
   // 内嵌进入口的卷不是链上文件
   assert.deepEqual(names, [...m.entries, ...m.groups.filter((g) => !g.embedded).map((g) => g.path)].sort());
   assert.ok(!names.includes('deploy.html') && !names.includes('.DS_Store'));
-  assert.ok(m.groups.some((g) => g.embedded), '小站首屏卷应内嵌');
+  assert.ok(!m.groups.some((g) => g.embedded), 'auto：小站省钱优先，首屏卷不内嵌');
+  // speed：首屏卷内嵌（多页进 tpk-base.js），内嵌的卷不是链上文件
+  await pack(path.join(root, 'test/fixture-site'), out, { preset: 'fast', strategy: 'speed' });
+  const m2 = JSON.parse(fs.readFileSync(path.join(out, 'tpack-manifest.json'), 'utf8'));
+  assert.ok(m2.groups.some((g) => g.embedded) && m2.entries.includes('tpk-base.js'));
+  assert.deepEqual(outputsFromDir(out).map((o) => o.path).sort(), [...m2.entries, ...m2.groups.filter((g) => !g.embedded).map((g) => g.path)].sort());
   fs.rmSync(out, { recursive: true, force: true });
 });

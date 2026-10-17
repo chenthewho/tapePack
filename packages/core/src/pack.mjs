@@ -8,10 +8,11 @@ import { transform } from 'esbuild';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { estimateGasForFiles } from './estimate.mjs';
 import { optimizeSite, minifyHtml, PRESETS } from './optimize.mjs';
-import { renderEntries, renderBootJs, splitBigFiles, needsLazyRuntime, BOOT_PATH, G_GZIP, G_LAZY } from './assemble.mjs';
+import { renderEntries, renderBootJs, splitBigFiles, splitGroups, BOOT_PATH, G_GZIP, G_LAZY } from './assemble.mjs';
 import { pruneUnreferenced } from './prune.mjs';
 import { parseLoaderGroups, volumesOf, resolveBaseFile } from './incremental.mjs';
 import { assembleArchive } from './archive.mjs';
+import { strategyOptions, planLazy, strategySummary } from './strategy.mjs';
 
 export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } = {}) {
   const out = [];
@@ -87,8 +88,10 @@ export function isTapePackOutput(files) {
  * @param {string} outDir 产物目录（覆写）
  * @param {{ preset?: 'fast'|'balanced'|'max', single?: boolean, gzipLevel?: number,
  *           minifyLoader?: boolean, lossyImageAsWebp?: boolean, title?: string,
- *           lazy?: boolean, embedMax?: number, lazyTextMin?: number, lazyStoredMin?: number }} [opts]
- *   lazy：首屏分卷（缺省开：图片 / 懒加载路由进延后卷，首屏不等）；embedMax：小首屏卷内嵌进入口的上限（0 关闭）
+ *           strategy?: 'auto'|'speed'|'gas', lazy?: boolean, embedMax?: number, costRatio?: number,
+ *           lazyTextMin?: number, lazyStoredMin?: number }} [opts]
+ *   strategy：加载策略（见 strategy.mjs）——auto 按多花的 gas 占比为每个站点自动选（缺省）、speed 加载优先、gas 省钱优先；
+ *   lazy：false 关闭首屏分卷；embedMax：首屏卷内嵌进入口的上限（0 不内嵌）；costRatio：auto 档的占比上限
  */
 export async function pack(siteDir, outDir, opts = {}) {
   if (fs.existsSync(outDir)) fs.rmSync(outDir, { recursive: true });
@@ -120,19 +123,22 @@ export async function pack(siteDir, outDir, opts = {}) {
   const { files: splitFiles, splits } = splitBigFiles(files, splitThreshold);
   // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
   const template = fs.readFileSync(new URL('./loader-template.html', import.meta.url), 'utf8');
-  // 延后支持：会分出延后卷、或增量基准里已有延后卷时保留
+  // 加载策略：首屏分卷要在渲染段生成前定；延后支持在分出延后卷、或增量基准里已有延后卷时保留
+  const S = strategyOptions(opts);
+  const textGzBytes = gzipSync(Buffer.concat(splitGroups(files).text.map((f) => f.bytes)), { level: 6 }).length;
+  const lazyPlan = opts.single ? { on: false, lazy: false, reason: 'single' } : planLazy(files, { ...opts, lazy: S.lazy, costRatio: S.costRatio, textGzBytes });
   const baseLazy = !!opts.base?.groups?.some((g) => g[1] & G_LAZY && !g[2]);
-  const lazyRuntime = !opts.single && (baseLazy || needsLazyRuntime(files, opts));
+  const lazyRuntime = !opts.single && (baseLazy || lazyPlan.on);
   let bootJs = renderBootJs(template, files, { worker: opts.worker, lazy: lazyRuntime });
   if (opts.minifyLoader !== false) bootJs = (await transform(bootJs, { minify: true, target: 'es2020', charset: 'utf8' })).code;
   splitFiles.unshift({ path: BOOT_PATH, bytes: new TextEncoder().encode(bootJs) });
   const level = opts.gzipLevel ?? 9;
   const gzip = (u8) => Promise.resolve(new Uint8Array(gzipSync(u8, { level, mtime: 0 })));
   // 首屏分卷 + 增量（有现有档案 opts.base 时只把变化的文件打成增量卷，旧卷原样保留，见 baseFromDir / onchain.fetchBase）
-  // + 小首屏卷内嵌进入口
-  const { outputs: groupOutputs, groups, incremental } = await assembleArchive(splitFiles, {
+  // + 按策略内嵌首屏卷
+  const { outputs: groupOutputs, groups, incremental, baseFile, embedPlan } = await assembleArchive(splitFiles, {
     gzip, gunzip: (u8) => Promise.resolve(new Uint8Array(gunzipSync(u8))),
-    single: !!opts.single, base: opts.base, lazy: opts.lazy, embedMax: opts.embedMax,
+    single: !!opts.single, base: opts.base, lazy: lazyPlan.lazy, embedMax: S.embedMax, costRatio: S.costRatio, pages: opts.pages,
     lazyTextMin: opts.lazyTextMin, lazyStoredMin: opts.lazyStoredMin,
   });
   const outputs = groupOutputs.map((o) => ({ ...o, contentType: 'application/octet-stream' }));
@@ -148,8 +154,7 @@ export async function pack(siteDir, outDir, opts = {}) {
         return minifyHtml(tpl).replace(/<!doctype html>/i, '<!doctype html>');
       };
   // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
-  // 增量时多页站点的 tpk-base.js 照基准重写（内容不变就不重传）
-  const baseFile = incremental && incremental.mode !== 'full' ? opts.base.baseFile || new Set() : undefined;
+  // 多页站点 tpk-base.js 放哪些卷由装配决定（增量时照基准重写，内容不变就不重传）
   const entries = await renderEntries(template, files, groups, { minify, title: opts.title, pages: opts.pages, baseFile });
   outputs.unshift(...entries.map((e) => ({
     path: e.path, bytes: new Uint8Array(Buffer.from(e.text, 'utf8')),
@@ -167,6 +172,7 @@ export async function pack(siteDir, outDir, opts = {}) {
   report.layout = {
     volumes: groups.map(([p, flags, b64]) => ({ path: p, gzip: !!(flags & G_GZIP), lazy: !!(flags & G_LAZY), embedded: !!b64 })),
     lazyBytes: outputs.filter((o) => o.lazy && o.bytes).reduce((s, o) => s + o.bytes.length, 0),
+    strategy: strategySummary(S.mode, lazyPlan, embedPlan),
   };
   if (incremental) {
     const { mode, reason, stats = {} } = incremental;

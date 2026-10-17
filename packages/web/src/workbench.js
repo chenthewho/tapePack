@@ -54,6 +54,16 @@ export function artifactDesc(o, outputs, x) {
   const embedded = holder && !outputs.some((y) => y.path === 'tpk-base.js' || (y.group === 'text' && !y.lazy));
   return (o.path === 'tpk-loader.js' ? x.grp.shared : multi ? x.grp.page : x.grp.loader) + (embedded ? x.grp.embedded : '');
 }
+/** 报告里的加载策略 → 一句说明（开了哪些加载提速、各多花多少 gas；或为什么省钱优先没开） */
+export function strategyText(st, x) {
+  if (!st) return '';
+  const pct = (r) => (r < 0.001 ? '<0.1%' : (r * 100).toFixed(1) + '%');
+  const items = [['embed', st.embed], ['lazy', st.lazy]].filter(([, p]) => p);
+  const on = items.filter(([, p]) => p.on && p.ratio != null).map(([k, p]) => x.stratOn[k](pct(p.ratio)));
+  const cost = items.filter(([, p]) => p.reason === 'cost');
+  if (cost.length) return [...on, x.stratCost(cost.map(([k]) => x.stratNames[k]).join(x.stratAnd), pct(Math.max(...cost.map(([, p]) => p.ratio))))].join('；');
+  return on.length ? on.join('；') : x.stratNone;
+}
 export const zipNameOf = (name) => (name || 'site').replace(/[\\/:*?"<>|]/g, '_') + '-tapepack.zip';
 const zipName = (w) => zipNameOf(w.name);
 export function saveAs(name, u8, type = 'application/octet-stream') {
@@ -225,7 +235,8 @@ export function wbVals(comp, x, act) {
   if (w.res) {
     const rep = w.res.report;
     v.wbSavedPct = String(Math.round(rep.output.savedPct));
-    v.wbGasPct = rep.gasEstimate.savedPct + '%';
+    v.wbGasPct = (rep.gasEstimate.savedPct < 0 ? '+' : '−') + Math.abs(rep.gasEstimate.savedPct) + '%'; // 没省反而多（高熵文件）时显示 +
+    v.wbStrategy = strategyText(rep.layout?.strategy, x);
     v.wbBeforeAfter = fmtBytes(rep.input.bytes) + ' → ' + fmtBytes(rep.output.bytes);
     v.wbDirect = fmtBytes(rep.input.bytes) + ' · ' + x.filesN(rep.input.files);
     v.wbWith = fmtBytes(rep.output.bytes) + ' · ' + x.filesN(rep.output.files);

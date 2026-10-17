@@ -21,7 +21,7 @@ const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs', 'vite-r
 // 变体：-lossy 媒体站有损档；-lazy 强制把懒加载路由也拆进延后卷（真实小样例的路由太小、默认不单独成卷），覆盖延后模块加载路径；
 // lazy / lazy-embed：延后卷回归样例（test/fixture-lazy，各种引用方式），后者首屏卷照常内嵌
 const SOURCE = { 'media-lossy': 'test/sites/media', 'vite-react-lazy': 'test/sites/vite-react', 'vite-vue-lazy': 'test/sites/vite-vue', lazy: 'test/fixture-lazy', 'lazy-embed': 'test/fixture-lazy' };
-const FORCE_LAZY = { lazyTextMin: 0, lazyStoredMin: 0 };
+const FORCE_LAZY = { lazyTextMin: 0, lazyStoredMin: 0, strategy: 'speed' }; // 回归样例很小，auto 档会按省钱优先不开加载提速
 const OPTS = { 'vite-react-lazy': { ...FORCE_LAZY, embedMax: 0 }, 'vite-vue-lazy': { ...FORCE_LAZY, embedMax: 0 }, lazy: { ...FORCE_LAZY, embedMax: 0 }, 'lazy-embed': FORCE_LAZY };
 const OUT = path.join(ROOT, 'test/out-bench');
 

@@ -7,8 +7,9 @@ import * as esbuild from 'esbuild-wasm';
 import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
 import { unzipSync, zipSync, strToU8 } from 'fflate';
 import { encodeTpk, extractAll } from '@tapepack/core/src/tpk.mjs';
-import { renderEntries, renderBootJs, splitBigFiles, needsLazyRuntime, BOOT_PATH, G_LAZY } from '@tapepack/core/src/assemble.mjs';
+import { renderEntries, renderBootJs, splitBigFiles, splitGroups, BOOT_PATH, G_LAZY } from '@tapepack/core/src/assemble.mjs';
 import { assembleArchive } from '@tapepack/core/src/archive.mjs';
+import { strategyOptions, planLazy, strategySummary } from '@tapepack/core/src/strategy.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
@@ -125,7 +126,7 @@ async function vfsBundle(entryPath, filesMap) {
  * @param {{ preset?, single?, prune?, keep?: string[], onProgress?: (p: { stage: 'prune'|'code'|'image'|'archive'|'verify', status: 'run'|'done'|'skip', pct?: number, bytes?: number, detail?: object }) => void }} [opts]
  *   keep：剪枝会剔除、但用户选择保留的路径；onProgress：工作台「压缩中」各阶段进度
  */
-export async function packWeb(files, { preset = 'balanced', single = false, prune = true, keep = [], onProgress = () => {} } = {}) {
+export async function packWeb(files, { preset = 'balanced', single = false, prune = true, keep = [], strategy = 'auto', onProgress = () => {} } = {}) {
   if (!files.some((f) => /^index\.html?$/i.test(f.path))) throw new Error('站点缺少根 index.html');
   const rawFiles = files;
   const before = files.reduce((s, f) => s + f.bytes.length, 0);
@@ -208,13 +209,17 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
   onProgress({ stage: 'archive', status: 'run', pct: 5 });
   const { files: splitFiles, splits } = splitBigFiles(optimized);
   // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
-  // 延后支持只在会分出延后卷时保留；增量基准（链上）里已有延后卷时在 assembleIncremental 里重建渲染段
-  const lazyRuntime = !single && needsLazyRuntime(optimized);
+  // 加载策略（与 CLI 同一套，见 strategy.mjs）：按多花的 gas 占比为这个站点选；延后支持只在分出延后卷时保留，
+  // 增量基准（链上）里已有延后卷时在 assembleIncremental 里重建渲染段
+  const S = strategyOptions({ strategy });
+  const textGzBytes = (await gzipU8(new Uint8Array(await new Blob(splitGroups(optimized).text.map((f) => f.bytes)).arrayBuffer()))).length;
+  const lazyPlan = single ? { on: false, lazy: false, reason: 'single' } : planLazy(optimized, { lazy: S.lazy, costRatio: S.costRatio, textGzBytes });
+  const lazyRuntime = !single && lazyPlan.on;
   splitFiles.unshift({ path: BOOT_PATH, bytes: await bootBytes(optimized, lazyRuntime) });
   onProgress({ stage: 'archive', status: 'run', pct: 30 });
   // 组装所需的中间结果留给增量更新复用（选好容器后按链上现有档案重新组装，见 assembleIncremental）
-  const prepared = { optimized, splitFiles, single, lazyRuntime };
-  const { deliverables, groups, embedded } = await assembleSite(prepared);
+  const prepared = { optimized, splitFiles, single, lazyRuntime, lazy: lazyPlan.lazy, embedMax: S.embedMax, costRatio: S.costRatio };
+  const { deliverables, groups, embedded, embedPlan } = await assembleSite(prepared);
   const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
   onProgress({ stage: 'archive', status: 'done', pct: 100, bytes: after });
 
@@ -238,6 +243,7 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
       loaderBytes: deliverables.filter((o) => o.group === 'loader').reduce((s, o) => s + o.bytes.length, 0),
     },
     gasEstimate: { naive: naive.gasTotal, packed: packed.gasTotal, savedPct: Math.round((1 - Number(packed.gasTotal) / Number(naive.gasTotal)) * 1000) / 10 },
+    layout: { strategy: strategySummary(S.mode, lazyPlan, embedPlan) },
   };
   return { outputs: deliverables, report, groups, prepared };
 }
@@ -271,15 +277,14 @@ async function minifyLoader(tpl) {
 }
 
 /** 档案卷 + loader 入口（与 CLI 同一套编排：首屏分卷 → 整体或增量 → 小首屏卷内嵌）。base 给定时按它做增量 */
-async function assembleSite({ optimized, splitFiles, single }, base = null) {
-  const r = await assembleArchive(splitFiles, { gzip: gzipU8, gunzip: gunzipU8, single, base });
+async function assembleSite({ optimized, splitFiles, single, lazy, embedMax, costRatio }, base = null) {
+  const r = await assembleArchive(splitFiles, { gzip: gzipU8, gunzip: gunzipU8, single, base, lazy, embedMax, costRatio });
   const outputs = [...r.outputs];
   // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
-  // 增量时多页站点的 tpk-base.js 照基准重写（内容不变就不重传）
-  const baseFile = r.incremental && r.incremental.mode !== 'full' ? base.baseFile || new Set() : undefined;
-  const loaderEntries = await renderEntries(loaderTemplate, optimized, r.groups, { minify: minifyLoader, baseFile });
+  // tpk-base.js 放哪些卷由装配决定（增量时照基准重写，内容不变就不重传）
+  const loaderEntries = await renderEntries(loaderTemplate, optimized, r.groups, { minify: minifyLoader, baseFile: r.baseFile });
   outputs.unshift(...loaderEntries.map((e) => ({ path: e.path, bytes: enc.encode(e.text), group: 'loader' })));
-  return { deliverables: single ? outputs.filter((o) => o.group === 'loader') : outputs, groups: r.groups, embedded: r.embedded, incremental: r.incremental };
+  return { deliverables: single ? outputs.filter((o) => o.group === 'loader') : outputs, groups: r.groups, embedded: r.embedded, incremental: r.incremental, embedPlan: r.embedPlan };
 }
 
 export async function gunzipU8(u8) {
