@@ -62,7 +62,7 @@ server.registerTool('tapepack_estimate', {
     const abs = safeDir(dir);
     const packed = fs.existsSync(path.join(abs, 'tpack-manifest.json'));
     const files = packed
-      ? outputsFromDir(abs) // 以清单为准，不含 deploy.html 等工具文件
+      ? outputsFromDir(abs).filter((o) => !o.keep) // 以清单为准（不含 deploy.html 等）；增量保留卷链上已有、不计费用
       : readSite(abs);
     const list = (chains && chains.length ? CHAINS.filter((c) => chains.includes(c.key)) : CHAINS);
     const callDatas = buildDeployPlan(files, '0x0000000000000000000000000000000000000001').calls.map((c) => c.data);

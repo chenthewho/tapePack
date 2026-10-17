@@ -14,6 +14,8 @@ const io = {
 const f = (path, text) => ({ path, bytes: typeof text === 'string' ? enc.encode(text) : text });
 const rand = (n, seed = 1) => new Uint8Array(n).map((_, i) => ((i * 2654435761 + seed * 97) >>> 13) & 0xff);
 const toBase = (outputs, groups) => ({ groups, volumes: groups.map(([p, gz]) => ({ path: p, gz, bytes: outputs.find((o) => o.path === p).bytes })) });
+// 模拟链上读取：存储卷不下载（不给字节），靠文本层里的索引
+const indexOnly = (base) => ({ ...base, volumes: base.volumes.map((v) => (v.gz ? v : { path: v.path, gz: v.gz })) });
 
 async function full(files) {
   const { outputs, groups } = await buildOutputs(files, io);
@@ -23,7 +25,7 @@ async function full(files) {
 async function assertSame(result, files) {
   const st = await archiveState(toBase(result.outputs, result.groups).volumes, io);
   assert.deepEqual([...st.files.keys()].sort(), files.map((x) => x.path).sort());
-  for (const x of files) assert.equal(st.files.get(x.path).sha, sha256(x.bytes).toLowerCase(), x.path);
+  for (const x of files) assert.equal(st.files.get(x.path).sha, sha256(x.bytes).slice(2, 34), x.path);
 }
 
 const v1 = [
@@ -73,7 +75,8 @@ test('只换一张图：只出存储增量卷 d1s.tpk', async () => {
   const base = await full(v1);
   const v2 = v1.map((x) => x.path === 'img/b.png' ? f('img/b.png', rand(30_000, 9)) : x);
   const r = await planDelta(v2, base, io);
-  assert.deepEqual(r.groups.slice(base.groups.length), [['d1s.tpk', 0]]);
+  // 增量层：d1.tpk 只含存储卷索引，d1s.tpk 只含这张图
+  assert.deepEqual(r.groups.slice(base.groups.length), [['d1.tpk', 1], ['d1s.tpk', 0]]);
   const d = r.outputs.find((o) => o.path === 'd1s.tpk');
   assert.ok(d.bytes.length < 31_000, '只含一张图');
   await assertSame(r, v2);
@@ -114,4 +117,24 @@ test('从真实 loader 入口（单页 index.html / 多页 tpk-loader.js）解�
   const multi = await renderEntries(template, [f('index.html', '1'), f('b.html', '2')], groups);
   assert.deepEqual(parseLoaderGroups(multi.find((e) => e.path === 'tpk-loader.js').text), groups);
   assert.equal(parseLoaderGroups('<html>普通站点</html>'), null);
+});
+
+test('存储卷只给索引（不下载大卷）：增量结果与全量字节时完全一致，旧卷以 keep 标记保留', async () => {
+  const base = await full(v1);
+  const v2 = v1.map((x) => x.path === 'img/b.png' ? f('img/b.png', rand(30_000, 9)) : x.path === 'about.html' ? f('about.html', '改') : x);
+  const withBytes = await planDelta(v2, base, io);
+  const lean = await planDelta(v2, indexOnly(base), io);
+  assert.equal(lean.mode, 'delta');
+  assert.deepEqual(lean.stats.changed, withBytes.stats.changed);
+  assert.deepEqual(lean.groups, withBytes.groups);
+  const kept = lean.outputs.filter((o) => o.keep);
+  assert.deepEqual(kept.map((o) => o.path), base.volumes.map((v) => v.path));
+  assert.ok(kept.filter((o) => o.group === 'stored').every((o) => !o.bytes), '存储卷不带字节');
+  // 新层 + 旧层（存储卷只有索引）合起来仍能按 loader 语义还原出 v2
+  const newVols = lean.outputs.filter((o) => !o.keep);
+  const st = await archiveState([...indexOnly(base).volumes, ...newVols.map((o) => ({ path: o.path, gz: o.group === 'text' ? 1 : 0, bytes: o.bytes }))], io);
+  for (const x of v2) assert.equal(st.files.get(x.path).sha, sha256(x.bytes).slice(2, 34), x.path);
+  // 没有索引的旧档案（例如索引功能之前打的包）只给索引不行，必须给字节
+  const legacy = { ...base, volumes: base.volumes.map((v) => (v.gz ? { ...v, bytes: null, path: v.path } : { path: v.path, gz: 0 })) };
+  await assert.rejects(planDelta(v2, legacy, io), /既没有字节也没有索引|tpk/);
 });

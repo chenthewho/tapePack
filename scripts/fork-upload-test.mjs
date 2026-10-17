@@ -15,7 +15,7 @@ import { pack } from '../packages/core/src/pack.mjs';
 import {
   chainContext, resolveContainer, planUpload, uploadWithOperator, refundOperator, operatorStatus, memoryKeyStore, fetchBase,
 } from '../packages/core/src/onchain.mjs';
-import { baseFromDir } from '../packages/core/src/pack.mjs';
+import { baseFromDir, outputsFromDir } from '../packages/core/src/pack.mjs';
 import { archiveState } from '../packages/core/src/incremental.mjs';
 import { gunzipSync } from 'node:zlib';
 
@@ -111,10 +111,13 @@ if (plan.calls.length) await uploadWithOperator({ ctx, wallet, holder: HOLDER, p
 fs.appendFileSync(path.join(tmp, 'site/page2.html'), '\n<p>incremental v2</p>\n');
 const base = await fetchBase(ctx, site.container);
 assert.ok(base && base.groups.length >= 2, '应能从链上读出卷表与各卷');
+// 新格式档案：存储卷在文本层索引里有记录 → 不下载（本例 g1 含 60KB 资产）
+assert.ok(base.skipped > 50_000 && base.volumes.some((v) => !v.gz && !v.bytes), `存储卷应免下载：downloaded ${base.downloaded} skipped ${base.skipped}`);
+console.log('增量基准：下载', base.downloaded, 'B，免下载（按索引）', base.skipped, 'B');
 const { report: rep2 } = await pack(path.join(tmp, 'site'), path.join(tmp, 'out2'), { base });
 assert.equal(rep2.incremental.mode, 'delta', JSON.stringify(rep2.incremental));
-const outputs2 = fs.readdirSync(path.join(tmp, 'out2')).filter((n) => !n.startsWith('tpack-'))
-  .map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(tmp, 'out2', n))) }));
+const outputs2 = outputsFromDir(path.join(tmp, 'out2')); // 含增量保留卷（keep，未下载的存储卷无字节）
+assert.ok(outputs2.some((o) => o.keep && !o.bytes), '应有未下载的保留卷');
 const plan2 = await planUpload(ctx, site.container, outputs2);
 assert.ok(!plan2.todo.some((p) => /^g\d/.test(p)), '旧卷不应重传：' + plan2.todo);
 assert.ok(plan2.todo.some((p) => /^d\d/.test(p)), '应上传增量卷');

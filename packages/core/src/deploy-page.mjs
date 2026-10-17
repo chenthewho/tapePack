@@ -233,7 +233,7 @@ $('verify').onclick = async () => {
 </body></html>`;
 
 export function generateDeployPage(outDir, { container = '', chainKey = 'xlayer', siteName = '' } = {}) {
-  const files = outputsFromDir(outDir) // 以 tpack-manifest.json 为准，不含 deploy.html 等工具文件
+  const files = outputsFromDir(outDir).filter((o) => !o.keep) // 以清单为准（不含 deploy.html 等工具文件）；增量保留卷链上已有、不上传
     .sort((x, y) => x.path.localeCompare(y.path))
     .map((o) => [o.path, Buffer.from(o.bytes).toString('base64')]);
   if (!files.length) throw new Error(`no outputs in ${outDir}`);

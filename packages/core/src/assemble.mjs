@@ -7,6 +7,13 @@ import { encodeTpk } from './tpk.mjs';
 export const MAX_CHAIN_FILE = 350 * 24_000;
 export const SPLIT_SUFFIX = '.tpkpart'; // 大文件分片后缀：<name>.tpkpart0..N
 export const BOOT_PATH = '.tpk-boot.js'; // loader 渲染段在档案内的路径（index.html 只留引导段）
+// 存储卷索引（写在同一层的文本卷里）：{ v:1, vols: { "g1.tpk": [[path, size, sha256 前 128 位 hex], …] } }
+// 增量更新据此判断存储卷里的文件是否变化，不必下载图片 / wasm 等大卷（见 incremental.mjs / onchain.fetchBase）
+export const INDEX_PATH = '.tpk-index.json';
+export async function shortSha(u8) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', u8));
+  return Array.from(d.subarray(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 const BOOT_RE = /<script type="tpk\/boot">\n([\s\S]*?)<\/script>\n?/;
 
 /**
@@ -29,7 +36,8 @@ export function splitBigFiles(files, threshold = 7_800_000) {
 /**
  * 分组 → 卷：文本组 gzip（可多卷）、存储组原样（可多卷）。
  * 每卷编码后必须 ≤ MAX_CHAIN_FILE；文本卷超限时把末尾文件挪到下一卷重编（gzip 体积无法精确预算）。
- * 卷名：文本 g0.tpk, g0b.tpk, g0c…；存储 g1.tpk, g1b…；只有存储组时存储组用 g0。
+ * 卷名：文本 g0.tpk, g0b.tpk, g0c…；存储 g1.tpk, g1b…。有存储组时文本层首卷带存储卷索引
+ * （INDEX_PATH；只有存储文件时文本层只含索引）。
  * @param {object[]} files 已分片、已优化的站点文件
  * @param {{ gzip?: (u8: Uint8Array) => Promise<Uint8Array>, textBudget?: number, storedBudget?: number, names?: { text: string, stored: string } }} [opts]
  *   names：卷名前缀（缺省 g0 / g1；增量卷用 d<N> / d<N>s，见 incremental.mjs）
@@ -43,14 +51,32 @@ export async function buildOutputs(files, opts = {}) {
   const volName = (base, i) => (i === 0 ? `${base}.tpk` : `${base}${String.fromCharCode(97 + i)}.tpk`);
   const names = opts.names || { text: 'g0', stored: 'g1' };
 
+  // 存储组先分卷（按原始字节贪心装箱，编码近似恒等，预算可靠），索引写进文本层首卷
+  const storedVols = [];
+  if (stored.length) {
+    const budget = opts.storedBudget ?? 8_000_000;
+    let vol = [], volBytes = 0;
+    for (const f of stored) {
+      if (vol.length && volBytes + f.bytes.length > budget) { storedVols.push(vol); vol = []; volBytes = 0; }
+      vol.push(f); volBytes += f.bytes.length;
+    }
+    if (vol.length) storedVols.push(vol);
+    const vols = {};
+    for (let vi = 0; vi < storedVols.length; vi++) {
+      vols[volName(names.stored, vi)] = await Promise.all(storedVols[vi].map(async (f) => [f.path, f.bytes.length, await shortSha(f.bytes)]));
+    }
+    var index = { path: INDEX_PATH, bytes: new TextEncoder().encode(JSON.stringify({ v: 1, vols })) };
+  }
+
   // 文本组先行（构建顺序即产物顺序：g0 起；超限则把桶尾文件下沉到下一桶重编）
-  if (text.length) {
+  if (text.length || index) {
     const budget = opts.textBudget ?? 9_000_000;
     let buckets = [[]], acc = 0;
     for (const f of text) {
       if (buckets[buckets.length - 1].length && acc + f.bytes.length > budget) { buckets.push([]); acc = 0; }
       buckets[buckets.length - 1].push(f); acc += f.bytes.length;
     }
+    if (index) buckets[0].unshift(index); // 索引不计预算，固定在文本层首卷（只有存储文件时首卷只含索引）
     for (let bi = 0; bi < buckets.length; bi++) {
       let bucket = buckets[bi];
       let encoded = await opts.gzip(encodeTpk(bucket));
@@ -67,26 +93,12 @@ export async function buildOutputs(files, opts = {}) {
     }
   }
 
-  // 存储组：按原始字节贪心装箱（编码近似恒等，预算可靠）
-  if (stored.length) {
-    const base = opts.names ? names.stored : text.length ? 'g1' : 'g0';
-    const budget = opts.storedBudget ?? 8_000_000;
-    let vol = [], volBytes = 0, vi = 0;
-    for (const f of stored) {
-      if (vol.length && volBytes + f.bytes.length > budget) {
-        outputs.push({ path: volName(base, vi), bytes: encodeTpk(vol), group: 'stored' });
-        groups.push([volName(base, vi), 0]);
-        vi++; vol = []; volBytes = 0;
-      }
-      vol.push(f); volBytes += f.bytes.length;
-    }
-    if (vol.length) {
-      outputs.push({ path: volName(base, vi), bytes: encodeTpk(vol), group: 'stored' });
-      groups.push([volName(base, vi), 0]);
-    }
-    for (const o of outputs.filter((x) => x.group === 'stored')) {
-      if (o.bytes.length > MAX_CHAIN_FILE) throw new Error(`存储卷超限 ${o.path}: ${o.bytes.length} > ${MAX_CHAIN_FILE}（单文件本身超限？）`);
-    }
+  // 存储卷（已在上面分好）：排在文本层之后
+  for (let vi = 0; vi < storedVols.length; vi++) {
+    const o = { path: volName(names.stored, vi), bytes: encodeTpk(storedVols[vi]), group: 'stored' };
+    if (o.bytes.length > MAX_CHAIN_FILE) throw new Error(`存储卷超限 ${o.path}: ${o.bytes.length} > ${MAX_CHAIN_FILE}（单文件本身超限？）`);
+    outputs.push(o);
+    groups.push([o.path, 0]);
   }
 
   return { outputs, groups };

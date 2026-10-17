@@ -49,7 +49,7 @@ if (cmd === 'pack' && a && b) {
   console.log(JSON.stringify(report, null, 2));
 } else if (cmd === 'estimate' && a) {
   const packed = fs.existsSync(path.join(a, 'tpack-manifest.json'));
-  const files = packed ? dirFiles(a) : readSite(a);
+  const files = packed ? dirFiles(a).filter((o) => !o.keep) : readSite(a); // 增量保留卷链上已有，不计费用
   const chainArg = arg('--chain') || 'all';
   const keys = chainArg === 'all' ? CHAINS.map((c) => c.key) : chainArg.split(',').map((s) => s.trim());
   const chains = keys.map((k) => CHAINS.find((c) => c.key === k)).filter(Boolean);

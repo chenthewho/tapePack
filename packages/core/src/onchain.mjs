@@ -11,7 +11,8 @@ import { formatName, parseInput } from '../vendor/tapekit/name.js';
 import { chainByKey, chainById, L1_FEE_ORACLE } from './chains.mjs';
 import { buildDeployPlan } from './deploy-plan.mjs';
 import { parseLoaderGroups } from './incremental.mjs';
-import { LOADER_JS } from './assemble.mjs';
+import { LOADER_JS, INDEX_PATH } from './assemble.mjs';
+import { extractAll } from './tpk.mjs';
 
 export const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 export const OPERATOR_TTL = 24 * 3600;      // 与 TapeCode 一致：授权 24 小时
@@ -207,33 +208,68 @@ export async function siteState(ctx, container) {
 
 const RANGE = 96 * 1024; // 与 TapeKit 内核 / 网关一致：大文件按 96KB 分段 readRange
 
-/** 读链上一个文件的全部字节，并按 fileInfo 声明的 SHA-256 校验 */
+const READ_CONCURRENCY = 6; // 分段并发读取（公共节点限流时由 rpcClient 退避重试）
+
+/** 有限并发 map：保持结果顺序 */
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); }
+  }));
+  return out;
+}
+
+/** 读链上一个文件的全部字节（大文件 96KB 分段并发 readRange），并按 fileInfo 声明的 SHA-256 校验 */
 export async function readSiteFile(ctx, container, path, info) {
   let bytes;
   if (info.size <= RANGE) bytes = getBytes((await read(ctx, ctx.registry, I.registry, 'read', [container, path]))[0]);
   else {
     bytes = new Uint8Array(info.size);
-    for (let o = 0; o < info.size; o += RANGE) {
+    const offs = Array.from({ length: Math.ceil(info.size / RANGE) }, (_, k) => k * RANGE);
+    await pool(offs, READ_CONCURRENCY, async (o) => {
       bytes.set(getBytes((await read(ctx, ctx.registry, I.registry, 'readRange', [container, path, o, Math.min(RANGE, info.size - o)]))[0]), o);
-    }
+    });
   }
   if (bytes.length !== info.size || sha256(bytes).toLowerCase() !== info.sha) throw new Error(`链上文件校验失败：${path}`);
   return bytes;
 }
 
+async function gunzipBytes(u8) {
+  return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+
 /**
- * 增量基准：读链上 loader 入口里的卷表，再读出各卷字节。不是 TapePack 站点、或单文件模式（档案内嵌、
- * 卷不在链上）时返回 null（调用方整体打包）。
+ * 增量基准：读链上 loader 入口里的卷表，再读各卷。只下载文本卷（gzip，通常很小）；存储卷（图片 / wasm 等大卷）
+ * 若在同层文本卷的索引（INDEX_PATH）里有记录就不下载，只给路径（incremental.archiveState 按索引还原）。
+ * 没有索引的旧档案退回整卷下载。不是 TapePack 站点、或单文件模式（档案内嵌、卷不在链上）时返回 null。
+ * @param {{ onProgress?: (p: { phase: string, path?: string, bytes?: number }) => void }} [opts]
+ * @returns {Promise<{ groups, volumes, downloaded: number, skipped: number } | null>} downloaded / skipped：下载 / 免下载的卷字节数
  */
-export async function fetchBase(ctx, container) {
+export async function fetchBase(ctx, container, opts = {}) {
+  const prog = opts.onProgress || (() => {});
   const st = await siteState(ctx, container);
   const entry = st.files.has(LOADER_JS) ? LOADER_JS : st.files.has('index.html') ? 'index.html' : null;
   if (!entry) return null;
   const groups = parseLoaderGroups(new TextDecoder().decode(await readSiteFile(ctx, container, entry, st.files.get(entry))));
   if (!groups || !groups.every(([p]) => st.files.has(p))) return null;
+  // 文本卷先并发下载，取出其中的存储卷索引
+  const textVols = groups.filter(([, gz]) => gz);
+  const textBytes = await pool(textVols, 3, async ([p]) => { prog({ phase: 'text', path: p }); return readSiteFile(ctx, container, p, st.files.get(p)); });
+  const indexed = new Set();
+  for (const b of textBytes) {
+    const ix = extractAll(await gunzipBytes(b)).get(INDEX_PATH);
+    if (ix) for (const v of Object.keys(JSON.parse(new TextDecoder().decode(ix)).vols || {})) indexed.add(v);
+  }
+  const byPath = new Map(textVols.map(([p], i) => [p, textBytes[i]]));
+  let downloaded = textBytes.reduce((s, b) => s + b.length, 0), skipped = 0;
   const volumes = [];
-  for (const [p, gz] of groups) volumes.push({ path: p, gz, bytes: await readSiteFile(ctx, container, p, st.files.get(p)) });
-  return { groups, volumes };
+  for (const [p, gz] of groups) {
+    if (gz) volumes.push({ path: p, gz, bytes: byPath.get(p) });
+    else if (indexed.has(p)) { volumes.push({ path: p, gz }); skipped += st.files.get(p).size; }
+    else { prog({ phase: 'stored', path: p }); const b = await readSiteFile(ctx, container, p, st.files.get(p)); downloaded += b.length; volumes.push({ path: p, gz, bytes: b }); }
+  }
+  return { groups, volumes, downloaded, skipped };
 }
 
 /** 站点名所属的链（名字里的区号：无 = BNB，2 = X Layer，3 = Base） */
@@ -259,6 +295,11 @@ export async function planUpload(ctx, container, outputs, opts = {}) {
   const todo = [], skipped = [];
   for (const o of outputs) {
     const r = state.files.get(o.path);
+    if (o.keep) { // 增量保留卷：链上已有，不重传
+      if (!r) throw new Error(`增量保留卷 ${o.path} 不在链上：请重新读取链上档案后再上传`);
+      skipped.push(o.path);
+      continue;
+    }
     if (r && r.size === o.bytes.length && r.sha === sha256(o.bytes).toLowerCase()) skipped.push(o.path);
     else todo.push(o);
   }

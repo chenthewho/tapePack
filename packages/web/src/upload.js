@@ -205,7 +205,10 @@ async function refreshPlan() {
     let outputs = S.project.outputs, inc = null;
     if (S.project.prepared && !S.project.prepared.single) {
       $('projInfo').textContent = '正在读取链上现有档案…';
-      const base = await fetchBase(ctx, container).catch(() => null);
+      // 只下载文本卷；存储卷（图片 / wasm 等）按文本层里的索引判断变化，不下载
+      const base = await fetchBase(ctx, container, {
+        onProgress: (p) => { if (seq === S.planSeq) $('projInfo').textContent = `正在读取链上现有档案：${p.path}…`; },
+      }).catch(() => null);
       if (seq !== S.planSeq || ctx !== S.ctx) return;
       if (base) {
         inc = await assembleIncremental(S.project.prepared, base);

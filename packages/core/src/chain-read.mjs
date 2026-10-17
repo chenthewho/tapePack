@@ -54,6 +54,12 @@ export async function diffSite(localOutputs, siteInput, opts = {}) {
   const same = [], changed = [], added = [];
   for (const o of localOutputs) {
     const r = remoteBy.get(o.path);
+    // 增量保留卷：链上已有即算相同（不上传、不删除）；链上没有说明基准与链上不符
+    if (o.keep) {
+      if (!r || r.chunks === 0) throw new Error(`增量保留卷 ${o.path} 不在链上：基准与链上现状不符，请以链上为基准重新打包`);
+      same.push({ path: o.path, bytes: r.size, kept: true });
+      continue;
+    }
     const localSha = sha256Hex(o.bytes);
     if (!r || r.chunks === 0) added.push({ path: o.path, bytes: o.bytes.length });
     else if (r.sha?.toLowerCase() === localSha.toLowerCase() && r.size === o.bytes.length) same.push({ path: o.path, bytes: o.bytes.length });

@@ -13,7 +13,7 @@ import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { pack } from '../packages/core/src/pack.mjs';
 import { extractAll } from '../packages/core/src/tpk.mjs';
-import { MAX_CHAIN_FILE, SPLIT_SUFFIX, BOOT_PATH } from '../packages/core/src/assemble.mjs';
+import { MAX_CHAIN_FILE, SPLIT_SUFFIX, BOOT_PATH, INDEX_PATH, shortSha } from '../packages/core/src/assemble.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITES = ['landing', 'spa', 'media', 'media-lossy', 'tool', 'docs', 'vite-react'];
@@ -40,13 +40,26 @@ for (const name of SITES) {
   // 2) 全部条目 roundtrip
   const sourceFiles = new Map(report.pruned ? [] : []);
   const roundtrip = { entries: 0, ok: true };
-  const decoded = new Map();
+  const decoded = new Map(), volEntries = new Map();
   for (const o of outputs) {
     if (!o.path.endsWith('.tpk')) continue;
     const inner = o.group === 'text' ? new Uint8Array(gunzipSync(o.bytes)) : o.bytes;
     const got = extractAll(inner);
     roundtrip.entries += got.size;
+    volEntries.set(o.path, got);
     for (const [p, b] of got) decoded.set(p, b);
+  }
+  // 存储卷索引（文本层首卷）：记录的每个文件大小与 SHA-256 前 128 位须与存储卷实际内容一致
+  const ixBytes = decoded.get(INDEX_PATH);
+  const storedVols = outputs.filter((o) => o.group === 'stored');
+  if (ixBytes || storedVols.length) {
+    const vols = ixBytes ? JSON.parse(new TextDecoder().decode(ixBytes)).vols : {};
+    checks.indexValid = storedVols.length === Object.keys(vols).length && (await Promise.all(storedVols.map(async (o) => {
+      const ents = vols[o.path], got = volEntries.get(o.path);
+      if (!ents || ents.length !== got.size) return false;
+      for (const [p, size, sha] of ents) if (!got.has(p) || got.get(p).length !== size || (await shortSha(got.get(p))) !== sha) return false;
+      return true;
+    }))).every(Boolean);
   }
   // 3) 与剪枝后的源文件逐一比对（字节级）
   const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'tpack-manifest.json'), 'utf8'));
@@ -65,6 +78,7 @@ for (const name of SITES) {
   // 分片重组后比对
   const reassembled = new Map(decoded);
   checks.bootPresent = reassembled.delete(BOOT_PATH); // loader 渲染段在档案内，不计入站点文件
+  reassembled.delete(INDEX_PATH); // 存储卷索引同理（上面已单独校验）
   for (const split of manifest.splitFiles || []) {
     const parts = [];
     let i = 0;

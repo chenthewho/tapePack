@@ -42,6 +42,7 @@ export function buildDeployPlan(outputs, container, opts = {}) {
   let totalBytes = 0, totalChunks = 0;
 
   for (const f of outputs) {
+    if (f.keep) continue; // 增量保留卷：链上已有
     const contentType = f.contentType || guessType(f.path);
     if (f.bytes.length > MAX_FILE_BYTES) throw new Error(`file over 8.4MB limit: ${f.path} (${f.bytes.length})`);
     const sha = sha256Hex(f.bytes);

@@ -30,10 +30,16 @@ test('buildOutputs：存储组多卷（每卷 ≤ 8.4MB），跨卷可完整还�
   const { outputs, groups } = await buildOutputs(files, { gzip });
   const stored = outputs.filter((o) => o.group === 'stored');
   assert.equal(stored.length, 2);
-  assert.equal(stored[0].path, 'g0.tpk'); // 只有存储组 → g0 起
-  assert.equal(stored[1].path, 'g0b.tpk');
+  assert.equal(stored[0].path, 'g1.tpk');
+  assert.equal(stored[1].path, 'g1b.tpk');
   for (const o of stored) assert.ok(o.bytes.length <= MAX_CHAIN_FILE, o.path);
-  assert.deepEqual(groups, [['g0.tpk', 0], ['g0b.tpk', 0]]);
+  // 只有存储文件时文本层首卷只含存储卷索引（增量更新据此判断变化，不必下载大卷）
+  assert.deepEqual(groups, [['g0.tpk', 1], ['g1.tpk', 0], ['g1b.tpk', 0]]);
+  const idx = JSON.parse(new TextDecoder().decode(extractAll(new Uint8Array(gunzipSync(outputs.find((o) => o.path === 'g0.tpk').bytes))).get('.tpk-index.json')));
+  assert.deepEqual(Object.keys(idx.vols), ['g1.tpk', 'g1b.tpk']);
+  assert.deepEqual(idx.vols['g1.tpk'].map((e) => e[0]), ['b0.bin', 'b1.bin']);
+  assert.equal(idx.vols['g1b.tpk'][0][1], 3_500_000);
+  assert.match(idx.vols['g1b.tpk'][0][2], /^[0-9a-f]{32}$/);
   // 跨卷还原全部内容
   const all = new Map();
   for (const o of stored) for (const [p, b] of extractAll(o.bytes)) all.set(p, b);
@@ -59,6 +65,7 @@ test('buildOutputs：文本+存储混合，文本按预算多卷', async () => {
   // 全部文本可解回且内容一致
   const got = new Map();
   for (const o of t) for (const [p, b] of extractAll(new Uint8Array(gunzipSync(o.bytes)))) got.set(p, b);
+  got.delete('.tpk-index.json'); // 存储卷索引在文本层首卷
   assert.equal(got.size, 8);
   assert.deepEqual([...got.get('t7.js')], [...text[7].bytes]);
 });

@@ -41,10 +41,18 @@ export function readSite(dir, { maxFiles = 5000, maxBytes = 64 * 1024 * 1024 } =
  */
 export function outputsFromDir(dir) {
   const mf = path.join(dir, 'tpack-manifest.json');
-  const names = fs.existsSync(mf)
-    ? (() => { const m = JSON.parse(fs.readFileSync(mf, 'utf8')); return [...(m.entries || ['index.html']), ...(m.single ? [] : m.groups.map((g) => g.path))]; })()
-    : fs.readdirSync(dir).filter((n) => !n.startsWith('tpack-') && !n.startsWith('.') && n !== 'deploy.html' && fs.statSync(path.join(dir, n)).isFile());
-  return names.map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(dir, n))) }));
+  if (!fs.existsSync(mf)) {
+    return fs.readdirSync(dir).filter((n) => !n.startsWith('tpack-') && !n.startsWith('.') && n !== 'deploy.html' && fs.statSync(path.join(dir, n)).isFile())
+      .map((n) => ({ path: n, bytes: new Uint8Array(fs.readFileSync(path.join(dir, n))) }));
+  }
+  const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+  const kept = new Set(m.kept || []);
+  return [...(m.entries || ['index.html']), ...(m.single ? [] : m.groups.map((g) => g.path))].map((n) => {
+    const f = path.join(dir, n);
+    if (fs.existsSync(f)) return { path: n, bytes: new Uint8Array(fs.readFileSync(f)), ...(kept.has(n) ? { keep: true } : {}) };
+    if (kept.has(n)) return { path: n, keep: true }; // 增量保留卷：链上已有，不上传、也不得删除
+    throw new Error(`产物缺文件：${n}`);
+  });
 }
 
 /** 上次的产物目录 → 增量基准 { groups, volumes }；单文件模式（档案内嵌）返回 null */
@@ -52,7 +60,11 @@ export function baseFromDir(dir) {
   const m = JSON.parse(fs.readFileSync(path.join(dir, 'tpack-manifest.json'), 'utf8'));
   if (m.single) return null;
   const groups = m.groups.map((g) => [g.path, g.gzip ? 1 : 0]);
-  return { groups, volumes: groups.map(([p, gz]) => ({ path: p, gz, bytes: new Uint8Array(fs.readFileSync(path.join(dir, p))) })) };
+  // 目录里没有字节的保留卷（链上增量时未下载的存储卷）只给路径，由文本层里的存储卷索引还原
+  return { groups, volumes: groups.map(([p, gz]) => {
+    const f = path.join(dir, p);
+    return fs.existsSync(f) ? { path: p, gz, bytes: new Uint8Array(fs.readFileSync(f)) } : { path: p, gz };
+  }) };
 }
 
 /** 输入是否是 TapePack 产物（含 loader 与 .tpk）——避免二次打包 */
@@ -132,12 +144,14 @@ export async function pack(siteDir, outDir, opts = {}) {
 
   // single 模式：档案已内嵌进 loader，不再作为独立文件产出（部署只需一个 index.html）
   const deliverables = opts.single ? outputs.filter((o) => o.group === 'loader') : outputs;
-  for (const o of deliverables) fs.writeFileSync(path.join(outDir, o.path), o.bytes);
+  // 增量保留的旧卷（keep）链上已有：手里有字节的照写（便于下次以本目录为基准），没有的只记进清单
+  for (const o of deliverables) if (o.bytes) fs.writeFileSync(path.join(outDir, o.path), o.bytes);
+  const kept = deliverables.filter((o) => o.keep).map((o) => o.path);
 
-  const report = buildReport(rawFiles, files, deliverables, stages, opts, pruned, splits);
+  const report = buildReport(rawFiles, files, deliverables.filter((o) => !o.keep), stages, opts, pruned, splits);
   if (incremental) {
     const { mode, reason, stats = {} } = incremental;
-    report.incremental = { mode, reason, changed: stats.changed, removed: stats.removed, delta: stats.delta, deltaBytes: stats.deltaBytes, stale: stats.stale };
+    report.incremental = { mode, reason, changed: stats.changed, removed: stats.removed, delta: stats.delta, deltaBytes: stats.deltaBytes, stale: stats.stale, kept };
   }
   fs.writeFileSync(path.join(outDir, 'tpack-report.json'), JSON.stringify(report, null, 2));
   fs.writeFileSync(path.join(outDir, 'tpack-manifest.json'), JSON.stringify({
@@ -146,6 +160,7 @@ export async function pack(siteDir, outDir, opts = {}) {
     entries: outputs.filter((o) => o.group === 'loader').map((o) => o.path), // 链上入口文件（多页站点每页一个 + tpk-loader.js）
     single: !!opts.single,
     groups: groups.map(([p, gz]) => ({ path: p, gzip: !!gz })),
+    kept, // 增量：沿用链上已有、本次不上传的旧卷（目录里可能没有字节）
     splitFiles: splits.map((s) => ({ path: s.path, parts: s.parts })),
     files: files.map((f) => f.path),
   }, null, 2));

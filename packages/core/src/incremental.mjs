@@ -10,7 +10,7 @@
 
 import { sha256 } from 'ethers';
 import { extractAll } from './tpk.mjs';
-import { buildOutputs } from './assemble.mjs';
+import { buildOutputs, INDEX_PATH } from './assemble.mjs';
 
 export const DEL_PATH = '.tpk-del.txt';
 export const MAX_DELTAS = 8;
@@ -23,38 +23,51 @@ export function parseLoaderGroups(text) {
   return m ? JSON.parse(m[0]) : null;
 }
 
-const hashOf = (u8) => sha256(u8).toLowerCase();
+// 变化判断用 SHA-256 前 128 位（与存储卷索引一致；只做比对，不做链上校验）
+const hashOf = (u8) => sha256(u8).slice(2, 34);
 
 /**
  * 按 loader 语义重建档案里的站点文件表（与引导段 ingest 一致：卷序依次合入，同名覆盖，.tpk-del.txt 删除）。
- * @param {Array<{ path: string, gz: boolean|number, bytes: Uint8Array }>} volumes 按卷表顺序
+ * 卷可以只给索引不给字节：存储卷的索引写在同一层的文本卷里（INDEX_PATH），文本卷在卷表里排在前面，
+ * 所以读到存储卷时索引已就位 —— 增量基准因此不必下载图片 / wasm 等大卷。
+ * @param {Array<{ path: string, gz: boolean|number, bytes?: Uint8Array, index?: Array<[string, number, string]> }>} volumes 按卷表顺序
  * @param {{ gunzip: (u8: Uint8Array) => Promise<Uint8Array> }} io
- * @returns {Promise<{ files: Map<string, { sha: string, size: number, vol: string }>, totalBytes: number }>}
- *   totalBytes：各卷条目字节总和（含已被覆盖的过期内容）
+ * @returns {Promise<{ files: Map<string, { sha: string, size: number, vol: string }>, totalBytes: number, indexes: object }>}
+ *   totalBytes：各卷条目字节总和（含已被覆盖的过期内容）；indexes：读到的存储卷索引
  */
 export async function archiveState(volumes, { gunzip }) {
-  const files = new Map();
+  const files = new Map(), indexes = {};
   let totalBytes = 0;
   const td = new TextDecoder();
   for (const v of volumes) {
-    const inner = v.gz ? await gunzip(v.bytes) : v.bytes;
-    for (const [p, b] of extractAll(inner)) {
-      totalBytes += b.length;
-      if (p === DEL_PATH) { for (const d of td.decode(b).split('\n')) if (d) files.delete(d); continue; }
-      files.set(p, { sha: hashOf(b), size: b.length, vol: v.path });
+    let entries;
+    if (v.bytes) {
+      const inner = v.gz ? await gunzip(v.bytes) : v.bytes;
+      entries = [...extractAll(inner)].map(([path, b]) => ({ path, size: b.length, b }));
+    } else {
+      const idx = v.index || indexes[v.path];
+      if (!idx) throw new Error(`基准卷 ${v.path} 既没有字节也没有索引`);
+      entries = idx.map(([path, size, sha]) => ({ path, size, sha }));
+    }
+    for (const e of entries) {
+      if (e.path === INDEX_PATH) { Object.assign(indexes, JSON.parse(td.decode(e.b)).vols || {}); continue; }
+      totalBytes += e.size;
+      if (e.path === DEL_PATH) { for (const d of td.decode(e.b).split('\n')) if (d) files.delete(d); continue; }
+      files.set(e.path, { sha: e.sha || hashOf(e.b), size: e.size, vol: v.path });
     }
   }
-  return { files, totalBytes };
+  return { files, totalBytes, indexes };
 }
 
 /**
  * 增量计划。
  * @param {Array<{ path: string, bytes: Uint8Array }>} files 新版站点文件（已优化、已分片，含 loader 渲染段）
- * @param {{ groups: Array<[string, number]>, volumes: Array<{ path: string, gz: boolean|number, bytes: Uint8Array }> } | null} base
- *   现有档案（链上读取或上次产物目录）；null = 首次部署
+ * @param {{ groups: Array<[string, number]>, volumes: Array<{ path: string, gz: boolean|number, bytes?: Uint8Array, index?: Array }> } | null} base
+ *   现有档案（链上读取或上次产物目录）；存储卷可只给索引（见 archiveState）；null = 首次部署
  * @param {{ gzip, gunzip, maxDeltas?: number, staleRatio?: number }} io
  * @returns {Promise<{ mode: 'same'|'delta'|'full', reason?: string, outputs?: object[], groups?: Array<[string, number]>, stats?: object }>}
- *   same / delta：outputs = 保留的旧卷 + 新增量卷（即完整的档案层），groups 为新卷表；full：调用方整体重打
+ *   same / delta：outputs = 保留的旧卷（keep: true；手里有字节的带 bytes）+ 新增量卷，groups 为新卷表；
+ *   full：调用方整体重打。keep 卷链上已有、不重传，上传计划 / diff 也不得把它当多余文件删除
  */
 export async function planDelta(files, base, io) {
   if (!base?.groups?.length || !base.volumes?.length) return { mode: 'full', reason: '没有可增量的现有档案' };
@@ -68,7 +81,7 @@ export async function planDelta(files, base, io) {
   }
   const now = new Set(files.map((f) => f.path));
   const removed = [...state.files.keys()].filter((p) => !now.has(p));
-  const kept = base.volumes.map((v) => ({ path: v.path, bytes: v.bytes, group: v.gz ? 'text' : 'stored' }));
+  const kept = base.volumes.map((v) => ({ path: v.path, group: v.gz ? 'text' : 'stored', keep: true, ...(v.bytes ? { bytes: v.bytes } : {}) }));
   const liveBytes = unchanged.reduce((s, f) => s + f.bytes.length, 0);
   const changedBytes = changed.reduce((s, f) => s + f.bytes.length, 0);
   const stats = {

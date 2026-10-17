@@ -35,13 +35,13 @@
     ],
     "output": {
       "files": 5,
-      "bytes": 8438,
-      "ratio": 0.6936,
-      "savedPct": 30.6,
+      "bytes": 8464,
+      "ratio": 0.6957,
+      "savedPct": 30.4,
       "filesList": [
         {
           "path": "tpk-loader.js",
-          "bytes": 2795,
+          "bytes": 2821,
           "group": "loader"
         },
         {
@@ -65,10 +65,10 @@
           "group": "text"
         }
       ],
-      "loaderBytes": 3957
+      "loaderBytes": 3983
     },
-    "gasSavedPct": 40.4,
-    "ms": 86,
+    "gasSavedPct": 40.3,
+    "ms": 122,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -114,13 +114,13 @@
     ],
     "output": {
       "files": 2,
-      "bytes": 19924,
-      "ratio": 0.2076,
+      "bytes": 19950,
+      "ratio": 0.2079,
       "savedPct": 79.2,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3125,
+          "bytes": 3151,
           "group": "loader"
         },
         {
@@ -129,10 +129,10 @@
           "group": "text"
         }
       ],
-      "loaderBytes": 3125
+      "loaderBytes": 3151
     },
     "gasSavedPct": 79.2,
-    "ms": 14,
+    "ms": 16,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -174,18 +174,18 @@
     ],
     "output": {
       "files": 3,
-      "bytes": 937730,
-      "ratio": 0.485,
+      "bytes": 938314,
+      "ratio": 0.4853,
       "savedPct": 51.5,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3131,
+          "bytes": 3157,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 3022,
+          "bytes": 3580,
           "group": "text"
         },
         {
@@ -194,19 +194,20 @@
           "group": "stored"
         }
       ],
-      "loaderBytes": 3131
+      "loaderBytes": 3157
     },
-    "gasSavedPct": 51.6,
-    "ms": 2283,
+    "gasSavedPct": 51.5,
+    "ms": 2244,
     "checks": {
       "volumesUnderLimit": true,
+      "indexValid": true,
       "bootPresent": true,
       "noFileGrew": true,
       "keptMatch": true,
       "splitPartsAssembled": true,
       "loaderGroups": true
     },
-    "roundtripEntries": 16,
+    "roundtripEntries": 17,
     "grewFiles": []
   },
   {
@@ -239,18 +240,18 @@
     ],
     "output": {
       "files": 3,
-      "bytes": 796446,
-      "ratio": 0.4119,
+      "bytes": 797028,
+      "ratio": 0.4122,
       "savedPct": 58.8,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3131,
+          "bytes": 3157,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 3022,
+          "bytes": 3578,
           "group": "text"
         },
         {
@@ -259,19 +260,20 @@
           "group": "stored"
         }
       ],
-      "loaderBytes": 3131
+      "loaderBytes": 3157
     },
     "gasSavedPct": 58.8,
-    "ms": 2817,
+    "ms": 2787,
     "checks": {
       "volumesUnderLimit": true,
+      "indexValid": true,
       "bootPresent": true,
       "noFileGrew": true,
       "keptMatch": true,
       "splitPartsAssembled": true,
       "loaderGroups": true
     },
-    "roundtripEntries": 16,
+    "roundtripEntries": 17,
     "grewFiles": []
   },
   {
@@ -308,18 +310,18 @@
     ],
     "output": {
       "files": 4,
-      "bytes": 9457200,
+      "bytes": 9457354,
       "ratio": 1.0004,
       "savedPct": 0,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3157,
+          "bytes": 3183,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 4430,
+          "bytes": 4558,
           "group": "text"
         },
         {
@@ -333,19 +335,20 @@
           "group": "stored"
         }
       ],
-      "loaderBytes": 3157
+      "loaderBytes": 3183
     },
     "gasSavedPct": 0,
-    "ms": 26,
+    "ms": 29,
     "checks": {
       "volumesUnderLimit": true,
+      "indexValid": true,
       "bootPresent": true,
       "noFileGrew": true,
       "keptMatch": true,
       "splitPartsAssembled": true,
       "loaderGroups": true
     },
-    "roundtripEntries": 6,
+    "roundtripEntries": 7,
     "grewFiles": []
   },
   {
@@ -385,13 +388,13 @@
     ],
     "output": {
       "files": 13,
-      "bytes": 13190,
-      "ratio": 0.1316,
+      "bytes": 13216,
+      "ratio": 0.1319,
       "savedPct": 86.8,
       "filesList": [
         {
           "path": "tpk-loader.js",
-          "bytes": 2795,
+          "bytes": 2821,
           "group": "loader"
         },
         {
@@ -455,10 +458,10 @@
           "group": "text"
         }
       ],
-      "loaderBytes": 7234
+      "loaderBytes": 7260
     },
     "gasSavedPct": 83.4,
-    "ms": 19,
+    "ms": 21,
     "checks": {
       "volumesUnderLimit": true,
       "bootPresent": true,
@@ -510,18 +513,18 @@
     ],
     "output": {
       "files": 3,
-      "bytes": 137165,
-      "ratio": 0.42,
-      "savedPct": 58,
+      "bytes": 137316,
+      "ratio": 0.4205,
+      "savedPct": 57.9,
       "filesList": [
         {
           "path": "index.html",
-          "bytes": 3151,
+          "bytes": 3177,
           "group": "loader"
         },
         {
           "path": "g0.tpk",
-          "bytes": 86785,
+          "bytes": 86910,
           "group": "text"
         },
         {
@@ -530,19 +533,20 @@
           "group": "stored"
         }
       ],
-      "loaderBytes": 3151
+      "loaderBytes": 3177
     },
     "gasSavedPct": 58.2,
-    "ms": 106,
+    "ms": 114,
     "checks": {
       "volumesUnderLimit": true,
+      "indexValid": true,
       "bootPresent": true,
       "noFileGrew": true,
       "keptMatch": true,
       "splitPartsAssembled": true,
       "loaderGroups": true
     },
-    "roundtripEntries": 11,
+    "roundtripEntries": 12,
     "grewFiles": []
   }
 ]

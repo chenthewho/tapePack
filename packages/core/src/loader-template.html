@@ -70,7 +70,7 @@
     for (var i = 0; i < parsed[0].length; i++) {
       var e = parsed[0][i], b = new Blob([inner.subarray(parsed[1] + e[1], parsed[1] + e[1] + e[2])]);
       if (e[0] === '.tpk-del.txt') (await b.text()).split('\n').forEach(function (p) { files.delete(p); });
-      else files.set(e[0], b);
+      else if (e[0] !== '.tpk-index.json') files.set(e[0], b); // 存储卷索引只给打包器用
     }
   };
   // 下载 / 解压并行，合入按卷序
