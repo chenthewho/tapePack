@@ -71,7 +71,7 @@ export class Component extends DCLogic {
   // —— 中英文案 ——
   _dicts() {
     const zh = {
-      homeAria: 'TapePack 首页', navAria: '主导航', idxAria: '章节索引', langLabel: '语言', footAria: '页脚',
+      homeAria: 'TapePack 首页', xAria: '在 X 上联系 @thewhoChen（新窗口打开）', navAria: '主导航', idxAria: '章节索引', langLabel: '语言', footAria: '页脚',
       nav: ['怎么用', '试一试', '原理', '常见问题'],
       connect: '连接钱包', walletMenuAria: '钱包已连接，打开菜单', disconnect: '断开连接', start: '▶ 开始压缩', seeSave: '看看能省多少',
       h1a: '体积更小，文件更少，', h1b: '费用更低。',
@@ -219,7 +219,7 @@ export class Component extends DCLogic {
       grp: { loader: '自解压入口：浏览器原生解压，无需外壳支持', page: '页面入口：几百字节，让这个页面可以直接打开', shared: '共享引导脚本：各页面入口共用', text: '文本档案：HTML / JS / CSS 合并后 gzip', stored: '存储档案：图片、字体、wasm 等原样保存', lazyText: '延后档案（懒加载路由）：首屏不等它，用到时再取', lazyStored: '延后档案（图片 / 媒体）：页面先出来，图片随后补上', embedded: '；首屏档案已内嵌，打开时少读一次链', base: '首屏档案（内嵌）：各页面入口共用，与引导脚本同一轮读取；更新网站时通常不变' },
     };
     const en = {
-      homeAria: 'TapePack home', navAria: 'Main navigation', idxAria: 'Section index', langLabel: 'Language', footAria: 'Footer',
+      homeAria: 'TapePack home', xAria: 'Contact @thewhoChen on X (opens in a new tab)', navAria: 'Main navigation', idxAria: 'Section index', langLabel: 'Language', footAria: 'Footer',
       nav: ['Steps', 'Try it', 'How it works', 'FAQ'],
       connect: 'Connect wallet', walletMenuAria: 'Wallet connected, open menu', disconnect: 'Disconnect', start: '▶ Compress now', seeSave: 'See your savings',
       h1a: 'Smaller size, fewer files, ', h1b: 'lower fees.',
