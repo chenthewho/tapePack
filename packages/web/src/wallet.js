@@ -45,12 +45,11 @@ export async function connectInjected(entry) {
 // —— WalletConnect（Reown AppKit）——
 // 与 TapeCode 线上完全同款：AppKit 1.8.24 + ethers 适配器（WalletConnect 2.23.7）、X Layer/BNB/Base、
 // 推荐钱包顺序、关掉邮箱/社交登录等附加功能。币安 App 等手机钱包经它扫码连接。
-const WC_KEY = 'tapepack:wcProjectId';
+// projectId 只用构建时注入的 VITE_WC_PROJECT_ID（审计 #7：不再允许 localStorage 覆盖，免得被换成第三方项目观测会话）
 const SESSION_FLAG = 'tapepack:appkit'; // 连过才在重开页面时恢复，避免无谓加载 AppKit
 export function wcProjectId() {
-  try { return localStorage.getItem(WC_KEY) || import.meta.env.VITE_WC_PROJECT_ID || ''; } catch { return import.meta.env.VITE_WC_PROJECT_ID || ''; }
+  return import.meta.env.VITE_WC_PROJECT_ID || '';
 }
-export function setWcProjectId(id) { try { localStorage.setItem(WC_KEY, String(id).trim()); } catch {} }
 
 // WalletConnect 钱包库 ID：MetaMask、OKX、币安、Trust、Bitget 等（与 TapeCode 相同）
 const FEATURED = [

@@ -15,8 +15,9 @@ import { LOADER_JS, INDEX_PATH } from './assemble.mjs';
 import { extractAll } from './tpk.mjs';
 
 export const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
-export const OPERATOR_TTL = 24 * 3600;      // 与 TapeCode 一致：授权 24 小时
-export const OPERATOR_MARGIN = 2 * 3600;    // 剩余有效期不足 2 小时就重新授权
+// 授权窗口尽量短（审计建议）：2 小时足够一次上传（含大站点数百笔写入）；TapeCode 为 24 小时
+export const OPERATOR_TTL = 2 * 3600;       // 授权 2 小时
+export const OPERATOR_MARGIN = 30 * 60;     // 剩余有效期不足 30 分钟就重新授权
 // 充值缓冲（用不完的会退回）：TapeCode 在需要额之外多充 0.001 原生币
 const FUND_BUFFER = { xlayer: parseEther('0.001'), bnb: parseEther('0.0002'), base: parseEther('0.00003') };
 const CALL_BATCH = 400;                      // Multicall3 每批调用数（与 TapeCode 相同）
@@ -348,7 +349,7 @@ async function waitReceipt(ctx, hash, { timeoutMs = 180_000, signal } = {}) {
   }
 }
 
-/** 临时钥匙存取（浏览器传 localStorage 封装；测试传内存表）。按链分开存，退款后删除 */
+/** 临时钥匙存取（浏览器传加密存储 web/src/keystore.js；测试传内存表）。按链分开存，退款后删除；load / save / clear 可同步可异步 */
 export function memoryKeyStore() {
   const m = new Map();
   return { load: (chainId) => m.get(chainId) || null, save: (chainId, pk) => m.set(chainId, pk), clear: (chainId) => m.delete(chainId) };
@@ -393,8 +394,9 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
   if (!canEditHolder) throw new Error('当前钱包不是该容器的持有人，无法上传');
 
   // 1) 临时钱包：沿用本链未清理的钥匙（上次中断的余额可继续用），否则新建并先存下（关页面也能找回余额）
-  let pk = keys.load(ctx.chainId);
-  if (!pk) { pk = Wallet.createRandom().privateKey; keys.save(ctx.chainId, pk); }
+  // 钥匙存取可以是异步的（网页版加密存储，见 web/src/keystore.js）
+  let pk = await keys.load(ctx.chainId);
+  if (!pk) { pk = Wallet.createRandom().privateKey; await keys.save(ctx.chainId, pk); }
   const op = new Wallet(pk);
   const gasPrice = await gasPriceOf(ctx);
   const result = { operator: op.address, txs: [], funded: 0n, refunded: 0n, uploaded: [], completed: false, feePaid: 0n, feeHash: '' };
@@ -495,14 +497,14 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
 
 /** 把临时钱包余额退回主钱包并删除钥匙；也用于找回上次中断留下的余额 */
 export async function refundOperator({ ctx, keys, to, onEvent = () => {} }) {
-  const pk = keys.load(ctx.chainId);
+  const pk = await keys.load(ctx.chainId);
   if (!pk) return { refunded: 0n, cleared: true };
   const op = new Wallet(pk);
   const gasPrice = await gasPriceOf(ctx);
   const bal = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
   const l1 = await l1FeeOf(ctx, { to, value: bal, gasPrice, gasLimit: 21_000 });
   const cost = 21_000n * gasPrice + 2n * l1;
-  if (bal <= cost) { keys.clear(ctx.chainId); return { refunded: 0n, cleared: true }; }
+  if (bal <= cost) { await keys.clear(ctx.chainId); return { refunded: 0n, cleared: true }; }
   const nonce = Number(BigInt(await ctx.rpc.call('eth_getTransactionCount', [op.address, 'pending'])));
   const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: getAddress(to), value: bal - cost, gasPrice, gasLimit: 21_000n });
   const hash = Transaction.from(raw).hash;
@@ -510,13 +512,13 @@ export async function refundOperator({ ctx, keys, to, onEvent = () => {} }) {
   catch (e) { if (!/already known|known transaction/i.test(String(e.message))) throw e; }
   onEvent({ t: 'refund', amount: bal - cost, hash });
   await waitReceipt(ctx, hash);
-  keys.clear(ctx.chainId);
+  await keys.clear(ctx.chainId);
   return { refunded: bal - cost, hash, cleared: true };
 }
 
 /** 临时钱包现状（找回余额用） */
 export async function operatorStatus(ctx, keys) {
-  const pk = keys.load(ctx.chainId);
+  const pk = await keys.load(ctx.chainId);
   if (!pk) return null;
   const op = new Wallet(pk);
   return { address: op.address, balance: BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest'])) };

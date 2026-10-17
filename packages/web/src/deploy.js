@@ -1,5 +1,5 @@
 // 交付 · 直接上链（设计稿 design/Deploy.html）：连接钱包 → 链与容器 → 交易计划 → 上传 → 完成。
-// 临时钱包的写入授权 24 小时自动失效，页面不提供撤销入口。
+// 临时钱包的写入授权 2 小时自动失效（onchain.OPERATOR_TTL），页面不提供撤销入口。
 // 上传用操作员模式（与 TapeCode 一致，packages/core/src/onchain.mjs）：主钱包只确认「充值」「授权」两笔，
 // 其余由临时钱包逐笔写入，结束自动退回余额。容器里已有 TapePack 档案时自动增量（只传变化的文件）。
 // 状态：组件 state.dp（可渲染的部分）+ 本模块闭包 S（连接、链上下文、计划等不可序列化的部分）。
@@ -10,7 +10,8 @@ import {
   refundOperator, operatorStatus, fetchBase,
 } from '@tapepack/core/src/onchain.mjs';
 import { chainByKey, nativeUsdOf } from '@tapepack/core/src/chains.mjs';
-import { serviceFee, FEE_CAP_USD, FEE_FREE_BELOW_USD } from '@tapepack/core/src/fee.mjs';
+import { serviceFee, FEE_CAP_USD, FEE_FREE_BELOW_USD, FEE_TO } from '@tapepack/core/src/fee.mjs';
+import { keys } from './keystore.js';
 import { assembleIncremental } from './pipeline.js';
 import { watchInjected, connectInjected, connectWalletConnect, restoreWalletConnect, wcProjectId } from './wallet.js';
 import { fmtBytes, fmtUsd } from './workbench.js';
@@ -27,21 +28,15 @@ const usdOf = (key, wei) => (Number(wei) / 1e18) * nativeUsdOf(chainByKey(key));
 /** 站点名 → 官方网关地址（1.2.344.tape → https://1-2-344.tapekit.org/） */
 export const gatewayUrl = (name) => 'https://' + String(name).replace(/\.tape$/i, '').replace(/\./g, '-') + '.tapekit.org/';
 
-// 读链节点：开发调试时可用 ?rpc=<本地分叉节点>&rpcChain=<链，默认 xlayer> 指向分叉节点（仅 localhost 页面生效，线上忽略）。
+// 读链节点：开发调试时可用 ?rpc=<本地分叉节点>&rpcChain=<链，默认 xlayer> 指向分叉节点。
+// 只在开发构建里存在（审计 #6：import.meta.env.DEV 为 false 时整段被剔除，线上产物没有这个入口）；
 // 只替换那一条链：其他链仍走公共节点（分叉节点收到别的链的地址会空转）
-const rpcOverride = (() => {
+const rpcOverride = import.meta.env.DEV ? (() => {
   const u = new URLSearchParams(location.search);
   return u.get('rpc') && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? { chain: u.get('rpcChain') || 'xlayer', urls: [u.get('rpc')] } : null;
-})();
+})() : null;
 const ctxOf = (key) => chainContext(key, { rpcUrls: rpcOverride?.chain === key ? rpcOverride.urls : undefined });
 
-// 临时钥匙：按链存 localStorage（关页面也能找回余额），退款后删除
-const mem = new Map();
-const keys = {
-  load: (cid) => { try { return localStorage.getItem('tapepack:op:' + cid); } catch { return mem.get(cid) || null; } },
-  save: (cid, pk) => { try { localStorage.setItem('tapepack:op:' + cid, pk); } catch { mem.set(cid, pk); } },
-  clear: (cid) => { try { localStorage.removeItem('tapepack:op:' + cid); } catch { mem.delete(cid); } },
-};
 const cache = {
   get: (k) => { try { return JSON.parse(localStorage.getItem('tapepack:' + k) || 'null'); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem('tapepack:' + k, JSON.stringify(v)); } catch {} },
@@ -245,8 +240,13 @@ export function dpController(comp) {
   // —— 上传 ——
   async function start() {
     if (!S.plan?.calls.length || S.busy || !S.conn) return;
-    S.busy = true; S.abort = new AbortController();
     const plan = S.plan, ctx = S.ctx;
+    // 审计 #4：签名前再核对服务费——收款地址必须是本链的固定地址，金额不超过封顶，否则中止
+    if (plan.svc && plan.svc.feeWei > 0n) {
+      const capWei = BigInt(Math.floor((FEE_CAP_USD / nativeUsdOf(chainByKey(ctx.key))) * 1e18));
+      if (getAddress(plan.svc.to) !== getAddress(FEE_TO[ctx.key]) || plan.svc.feeWei > capWei) { set({ planErr: 'feeCheck' }); return; }
+    }
+    S.busy = true; S.abort = new AbortController();
     // 签名进度：主钱包两笔（按需）+ 每个文件一行；tx 行在事件里逐个点亮
     const rows = [
       { id: 'fund', kind: 'fund', status: 'wait', hash: '' },
@@ -323,7 +323,7 @@ export function dpController(comp) {
     try {
       const st = await operatorStatus(S.ctx, keys);
       if (!st || S.busy) { set({ recover: null }); return; }
-      if (st.balance === 0n) { keys.clear(S.ctx.chainId); set({ recover: null }); return; }
+      if (st.balance === 0n) { await keys.clear(S.ctx.chainId); set({ recover: null }); return; }
       set({ recover: { amount: fmtNative(st.balance) + ' ' + S.ctx.currency, address: short(st.address) } });
     } catch { /* 读不到就不提示 */ }
   }
@@ -427,7 +427,7 @@ export function dpVals(comp, x, act) {
   v.dpPlanBusy = d.planBusy;
   const pm = d.planMsg || '';
   v.dpPlanMsg = pm === 'diff' ? x.planDiff : pm.startsWith('base:') ? x.planBase(pm.slice(5)) : x.planBaseStart;
-  v.dpPlanErr = d.planErr;
+  v.dpPlanErr = d.planErr === 'feeCheck' ? x.feeCheckFail : d.planErr;
   v.dpHasPlan = !!p;
   if (p) {
     v.dpPlanH2 = p.calls ? x.planH2(p.calls, fmtGas(p.gas)) : x.planSame;
@@ -456,7 +456,7 @@ export function dpVals(comp, x, act) {
         { k: x.feeChain, val: '≈ ' + fmtUsd(p.usd) },
         { k: x.feeTotal, val: '≈ ' + fmtUsd(p.usd + (f.free ? 0 : f.feeUsd)), strong: true },
       ].map((r) => ({ ...r, w: r.strong ? '700' : '400' }));
-      v.dpFeeNote = f.free ? x.feeNoteFree : x.feeNote(short(f.to));
+      v.dpFeeNote = f.free ? x.feeNoteFree : x.feeNote(getAddress(f.to));
       v.dpFeeMode = f.mode === 'delta' ? x.feeModeDelta : x.feeModeFull;
     }
     v.dpPlanNote = notes.join(' ');

@@ -28,7 +28,7 @@ test('链上下文：地址取自 TapeKit 内核配置，Base 才有 L1 费预�
   assert.equal(n.registry.toLowerCase(), '0xd006ffdd5ae313b17729621a00999cd3c71ce5e6');
   assert.equal(x.area, 2); assert.equal(b.area, 3); assert.equal(n.area, null);
   assert.ok(b.l1Oracle && !x.l1Oracle && !n.l1Oracle);
-  assert.equal(OPERATOR_TTL, 86400); // 与 TapeCode 一致
+  assert.equal(OPERATOR_TTL, 7200); // 授权 2 小时（审计建议缩短窗口；TapeCode 为 24 小时）
 });
 
 test('临时钥匙存取按链隔离', () => {

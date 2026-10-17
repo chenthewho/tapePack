@@ -18,6 +18,14 @@
     renderVals() { return {}; }
   };
 
+  // 地址类属性的协议白名单：http(s) / tape / mailto / 相对地址 / 锚点 / blob，以及图片 data URI（钱包图标）；
+  // javascript:、vbscript:、其他 data: 一律丢弃
+  var URL_ATTR = /^(href|src|action|formaction|poster|xlink:href)$/i;
+  function safeUrl(v) {
+    var t = String(v).replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+    if (!/^[a-z][a-z0-9+.-]*:/.test(t)) return true; // 相对地址、#锚点、/路径
+    return /^(https?:|tape:|web\+tape:|mailto:|blob:)/.test(t) || /^data:image\/(png|gif|jpe?g|webp|svg\+xml)[;,]/.test(t);
+  }
   var WHOLE = /^\s*\{\{([^}]+)\}\}\s*$/;
   var ANY = /\{\{([^}]+)\}\}/g;
   function lit(p) {
@@ -81,10 +89,13 @@
         }
         var aria = /^aria-/.test(n);
         if (raw == null || (raw === false && !aria)) continue;
+        if (URL_ATTR.test(n) && !safeUrl(raw)) continue; // 审计 #11：地址类属性只放行安全协议
         if (n === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) el.__value = String(raw);
         setA(n, raw === true && !aria ? '' : String(raw));
       } else {
-        setA(n, val.indexOf('{{') >= 0 ? interp(val, sc) : val);
+        var iv = val.indexOf('{{') >= 0 ? interp(val, sc) : val;
+        if (val !== iv && URL_ATTR.test(n) && !safeUrl(iv)) continue;
+        setA(n, iv);
       }
     }
     var cs = [];
