@@ -164,8 +164,8 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     return minifyHtml(tpl);
   };
   // 入口：单页站点一个 index.html；多页站点每个 HTML 页一个极小入口 + 共享 tpk-loader.js
-  const entries = await renderEntries(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify });
-  outputs.unshift(...entries.map((e) => ({ path: e.path, bytes: enc.encode(e.text), group: 'loader' })));
+  const loaderEntries = await renderEntries(loaderTemplate, optimized, groups, { embed: single ? groupBytes : null, minify });
+  outputs.unshift(...loaderEntries.map((e) => ({ path: e.path, bytes: enc.encode(e.text), group: 'loader' })));
 
   const deliverables = single ? outputs.filter((o) => o.group === 'loader') : outputs;
   const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
@@ -189,9 +189,11 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
 }
 
 /** 产物打成 zip 下载（含报告与清单） */
+// zip 根目录只放上链文件：可直接整包导入 TapeCode 上传（TapeCode 导入时跳过以 . 开头的路径，
+// 所以报告放 .tapepack/，不会被当成站点文件上链）
 export function outputsToZip(outputs, report) {
   const files = {};
   for (const o of outputs) files[o.path] = o.bytes;
-  files['tpack-report.json'] = strToU8(JSON.stringify(report, null, 2));
+  files['.tapepack/report.json'] = strToU8(JSON.stringify(report, null, 2));
   return zipSync(files, { level: 6 });
 }

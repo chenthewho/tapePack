@@ -80,7 +80,7 @@ async function takeZip(file) {
   try {
     const files = readZip(await file.arrayBuffer());
     if (!files.length) throw new Error('zip 里没有可用文件');
-    current = { files };
+    current = { files, name: file.name.replace(/\.zip$/i, '') };
     showPicked(file.name, files);
   } catch (e) { alert('读取失败：' + e.message); }
 }
@@ -141,23 +141,33 @@ $('run').onclick = async () => {
   } finally { $('run').disabled = false; }
 };
 
-$('dlZip').onclick = () => download('tapepack-out.zip', current.zip);
+// zip 名即 TapeCode 导入后的项目名
+const zipName = () => (current.name || 'site').replace(/[\\/:*?"<>|]/g, '_') + '-tapepack.zip';
+$('dlZip').onclick = () => download(zipName(), current.zip);
+// TapeCode 目前没有跨站导入入口（只有「导入 zip 或文件…」），这里先下载再打开它，用户手动选 zip
+$('toTapeCode').onclick = () => {
+  download(zipName(), current.zip);
+  window.open('https://tapecode.ai/', '_blank', 'noopener');
+  $('tcZip').textContent = zipName();
+  $('tcHint').hidden = false;
+};
 
 const GROUP_DESC = {
   loader: '自解压入口（上链为 index.html，原生 API 解压，无需外壳支持）',
   text: '文本档案：HTML/JS/CSS 等合并后单流 gzip（浏览器原生解压）',
   stored: '存储档案：图片/字体/wasm 等已压缩资产，原样保存',
 };
-function loaderDesc(p) {
+function loaderDesc(p, multi) {
   if (p === 'tpk-loader.js') return '共享引导脚本（多页站点各入口共用，原生 API 解压）';
-  return p === 'index.html' ? GROUP_DESC.loader : '页面入口（~150B，使 ' + p + ' 可直接访问；内容在档案里）';
+  if (!multi) return GROUP_DESC.loader;
+  return '页面入口（几百字节，使 ' + p + ' 可直接访问；内容在档案里）';
 }
 function renderArtifacts(outputs) {
   const tb = $('artifacts').querySelector('tbody'); tb.textContent = '';
   for (const o of outputs) {
     const tr = document.createElement('tr');
     const name = document.createElement('td'); name.className = 'mono'; name.textContent = o.path;
-    const desc = document.createElement('td'); desc.className = 'note'; desc.textContent = o.group === 'loader' ? loaderDesc(o.path) : GROUP_DESC[o.group] || o.group;
+    const desc = document.createElement('td'); desc.className = 'note'; desc.textContent = o.group === 'loader' ? loaderDesc(o.path, outputs.some((x) => x.path === 'tpk-loader.js')) : GROUP_DESC[o.group] || o.group;
     const size = document.createElement('td'); size.className = 'mono'; size.style.textAlign = 'right'; size.textContent = fmt(o.bytes.length);
     const act = document.createElement('td');
     const btn = document.createElement('button'); btn.style.fontSize = '13px'; btn.style.padding = '4px 12px'; btn.textContent = '下载';
@@ -183,7 +193,7 @@ async function loadDemo() {
     if (!r.ok) throw new Error('示例文件缺 ' + p);
     files.push({ path: p, bytes: new Uint8Array(await r.arrayBuffer()) });
   }
-  current = { files };
+  current = { files, name: "tapepack-demo" };
   showPicked('demo', files);
 }
 $('loadDemo').onclick = () => loadDemo().catch((e) => alert('示例加载失败：' + e.message));
