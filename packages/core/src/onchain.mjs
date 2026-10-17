@@ -360,7 +360,7 @@ async function l1FeeOf(ctx, tx) {
   return (await read(ctx, ctx.l1Oracle, I.l1, 'getL1Fee', [Transaction.from({ ...tx, type: 0, chainId: ctx.chainId, nonce: 0 }).unsignedSerialized]))[0];
 }
 
-async function waitReceipt(ctx, hash, { timeoutMs = 180_000, signal } = {}) {
+async function waitReceipt(ctx, hash, { timeoutMs = 180_000, signal, pollMs = 1500 } = {}) {
   const t0 = Date.now();
   for (;;) {
     const r = await ctx.rpc.call('eth_getTransactionReceipt', [hash]).catch(() => null);
@@ -369,7 +369,7 @@ async function waitReceipt(ctx, hash, { timeoutMs = 180_000, signal } = {}) {
       return r;
     }
     if (Date.now() - t0 > timeoutMs) throw new Error('等待交易确认超时：' + hash);
-    await sleep(signal?.aborted ? 500 : 1500);
+    await sleep(signal?.aborted ? 500 : pollMs);
   }
 }
 
@@ -421,10 +421,11 @@ async function holderSend(ctx, eip1193, holder, tx, signal) {
  * @param {(e: object) => void} [p.onEvent] 进度事件：operator:fund / funded / authorise / authorised / tx / file / refund / done
  * @param {AbortSignal} [p.signal] 取消：当前这笔确认后停止，并照常退款
  * @param {{ to: string, wei: bigint }} [p.fee] 服务费（fee.mjs）：并进充值额；全部写完后由临时钱包转给 to，中断 / 停止不收
+ * @param {number} [p.window=8] 流水线在途交易数上限（1 = 逐笔确认，旧行为）。出错时最多浪费这么多笔，取 8 兼顾速度
  * @param {boolean} [p.refundOnError=true] 出错时是否退款。网页版传 false：余额留在临时钱包、授权仍有效，
  *   「继续上传」不用再充值 / 授权（主钱包零确认）；用户不想继续时再 refundOperator 退回
  */
-export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEvent = () => {}, signal, fee: svc = null, refundOnError = true }) {
+export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEvent = () => {}, signal, fee: svc = null, refundOnError = true, window = 8 }) {
   holder = getAddress(holder);
   const container = plan.container;
   const canEditHolder = (await read(ctx, ctx.registry, I.registry, 'canEdit', [container, holder]))[0];
@@ -470,38 +471,64 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
       onEvent({ t: 'operator:authorised', hash: h });
     }
 
-    // 4) 临时钱包逐笔写入（顺序发送：appendChunk 依赖 expectIndex 顺序）
+    // 4) 临时钱包写入——流水线：同一发送者的交易按 nonce 严格顺序上链，所以不必等上一笔确认再发下一笔，
+    //    最多 window 笔在途（appendChunk 的 expectIndex 顺序由 nonce 保证）。在途块的链上状态还没到，
+    //    无法预估 gas：分块按计划里实测校准的公式 ×1.5 给上限（只按实际用量收费）；其余调用照常预估。
+    //    某笔回滚时停止：已发出的同文件后续块也会回滚（最多浪费 window 笔），续传从链上实际进度接着写
     let nonce = Number(BigInt(await ctx.rpc.call('eth_getTransactionCount', [op.address, 'pending'])));
     const total = plan.calls.length;
-    for (let i = 0; i < total; i++) {
-      if (signal?.aborted) { onEvent({ t: 'cancelled', done: i, total }); break; }
-      const c = plan.calls[i];
-      const est = await estimateWrite(ctx, op.address, c.data);
-      const gasLimit = (est * 12n) / 10n;
-      const fee = gasLimit * gasPrice + (await l1FeeOf(ctx, { to: ctx.registry, data: c.data, gasPrice, gasLimit }));
-      const balNow = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
-      if (balNow < fee + reserve) {
-        // 实际 gas 高于计划：请主钱包补一次（与充值同样的确认）
-        const amount = fee + reserve - balNow + (FUND_BUFFER[ctx.key] || 0n);
-        onEvent({ t: 'operator:fund', address: op.address, amount, topUp: true });
-        const h = await holderSend(ctx, wallet, holder, { to: op.address, value: amount, gas: 21_000n }, signal);
-        result.funded += amount; result.txs.push(h);
-        onEvent({ t: 'operator:funded', hash: h });
-      }
-      const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: ctx.registry, data: c.data, value: 0n, gasPrice, gasLimit });
-      const hash = Transaction.from(raw).hash;
-      try { await ctx.rpc.call('eth_sendRawTransaction', [raw]); }
-      catch (e) { if (!/already known|known transaction|nonce too low|already imported/i.test(String(e.message))) throw e; }
-      onEvent({ t: 'tx', i: i + 1, total, op: c.op, path: c.path, hash });
-      await waitReceipt(ctx, hash, { signal });
-      nonce++; result.txs.push(hash);
+    const WINDOW = Math.max(1, window);
+    const inflight = []; // { i, c, hash, cost }
+    let known = null; // 本地记账的临时钱包余额
+    const settle = async () => {
+      const x = inflight.shift();
+      await waitReceipt(ctx, x.hash, { signal, pollMs: 500 });
+      result.txs.push(x.hash);
       // 一个文件的最后一块写完 = 该文件完成（进度按文件计，与 TapeCode「上传中 2/3」一致）
-      const next = plan.calls[i + 1];
-      if ((c.op === 'putFile' || c.op === 'appendChunk') && !(next && next.op === 'appendChunk' && next.path === c.path)) {
-        result.uploaded.push(c.path);
-        onEvent({ t: 'file', done: result.uploaded.length, total: plan.todo.length, path: c.path });
+      const next = plan.calls[x.i + 1];
+      if ((x.c.op === 'putFile' || x.c.op === 'appendChunk') && !(next && next.op === 'appendChunk' && next.path === x.c.path)) {
+        result.uploaded.push(x.c.path);
+        onEvent({ t: 'file', done: result.uploaded.length, total: plan.todo.length, path: x.c.path });
       }
-      if (i === total - 1) result.completed = true;
+      if (x.i === total - 1) result.completed = true;
+    };
+    try {
+      for (let i = 0; i < total; i++) {
+        if (signal?.aborted) { onEvent({ t: 'cancelled', done: i, total }); break; }
+        while (inflight.length >= WINDOW) await settle();
+        const c = plan.calls[i];
+        const gasLimit = c.op === 'appendChunk' ? (BigInt(c.gasEstimate) * 3n) / 2n : ((await estimateWrite(ctx, op.address, c.data)) * 12n) / 10n;
+        const fee = gasLimit * gasPrice + (await l1FeeOf(ctx, { to: ctx.registry, data: c.data, gasPrice, gasLimit }));
+        // 余额本地记账（每笔不再查链）：按 gas 上限扣减，记账余额不够时才等在途落定、再查一次真实余额
+        if (known === null || known < fee + reserve) {
+          while (inflight.length) await settle();
+          known = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
+        }
+        const balNow = known;
+        if (balNow < fee + reserve) {
+          // 实际 gas 高于计划：请主钱包补一次（与充值同样的确认）
+          const amount = fee + reserve - balNow + (FUND_BUFFER[ctx.key] || 0n);
+          onEvent({ t: 'operator:fund', address: op.address, amount, topUp: true });
+          const h = await holderSend(ctx, wallet, holder, { to: op.address, value: amount, gas: 21_000n }, signal);
+          result.funded += amount; result.txs.push(h);
+          onEvent({ t: 'operator:funded', hash: h });
+          known += amount;
+        }
+        known -= fee;
+        const raw = await op.signTransaction({ type: 0, chainId: ctx.chainId, nonce, to: ctx.registry, data: c.data, value: 0n, gasPrice, gasLimit });
+        const hash = Transaction.from(raw).hash;
+        try { await ctx.rpc.call('eth_sendRawTransaction', [raw]); }
+        catch (e) { if (!/already known|known transaction|nonce too low|already imported/i.test(String(e.message))) throw e; }
+        onEvent({ t: 'tx', i: i + 1, total, op: c.op, path: c.path, hash });
+        nonce++;
+        inflight.push({ i, c, hash, cost: fee });
+      }
+      while (inflight.length) await settle(); // 停止（abort）时也等已发出的落定，进度与退款才准确
+    } catch (e) {
+      // 出错时已发出的交易仍会上链：尽量等它们落定（不再报错），让退款 / 续传看到准确的链上进度
+      for (const x of inflight) await waitReceipt(ctx, x.hash, { timeoutMs: 60_000 }).then(() => result.txs.push(x.hash), () => {});
+      inflight.length = 0;
+      throw e;
     }
     // 5) 服务费：全部写完才收；转账失败不影响上传结果（余额随退款一起退回，等于没收）
     if (svcWei && result.completed && !signal?.aborted) {
