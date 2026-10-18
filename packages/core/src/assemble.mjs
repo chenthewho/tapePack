@@ -62,9 +62,11 @@ export const DEFAULT_NAMES = Object.freeze({ text: 'g0', stored: 'g1', lazyText:
 export async function buildOutputs(files, opts = {}) {
   if (!opts.gzip) throw new Error('buildOutputs: opts.gzip required');
   const lazySet = opts.lazy || new Set();
+  // 分片按原路径算（策略层对切片前的文件分类，集合里是原路径；分类器直接看分片时集合里是分片名）
+  const isLazy = (p) => lazySet.has(p) || lazySet.has(p.replace(/\.tpkpart\d+$/, ''));
   const { text: allText, stored: allStored } = splitGroups(files);
   const sum = (a) => a.reduce((s, f) => s + f.bytes.length, 0);
-  let lazyText = allText.filter((f) => lazySet.has(f.path)), lazyStored = allStored.filter((f) => lazySet.has(f.path));
+  let lazyText = allText.filter((f) => isLazy(f.path)), lazyStored = allStored.filter((f) => isLazy(f.path));
   if (sum(lazyText) < (opts.lazyTextMin ?? LAZY_TEXT_MIN)) lazyText = [];
   if (sum(lazyStored) < (opts.lazyStoredMin ?? LAZY_STORED_MIN)) lazyStored = [];
   const later = new Set([...lazyText, ...lazyStored]);
@@ -89,12 +91,15 @@ export async function buildOutputs(files, opts = {}) {
   };
   const storedVols = pack(stored), lazyStoredVols = pack(lazyStored);
   // 文本组按预算分桶，gzip 后超限把桶尾文件下沉到下一桶重编
-  const textVols = async (list, base, head) => {
+  // bulk：大块数据（wasm、切片）另起一卷——和懒加载的 JS / CSS 同卷的话，等一个小模块也得等几 MB
+  const textVols = async (list, base, head, bulk = () => false) => {
     const budget = opts.textBudget ?? 9_000_000;
     const buckets = [[]];
-    let acc = 0;
+    let acc = 0, prevBulk = false;
     for (const f of list) {
-      if (buckets[buckets.length - 1].length && acc + f.bytes.length > budget) { buckets.push([]); acc = 0; }
+      const b = bulk(f);
+      if (buckets[buckets.length - 1].length && (acc + f.bytes.length > budget || b !== prevBulk)) { buckets.push([]); acc = 0; }
+      prevBulk = b;
       buckets[buckets.length - 1].push(f); acc += f.bytes.length;
     }
     if (head) buckets[0].unshift(head); // 索引不计预算，固定在首卷
@@ -113,7 +118,10 @@ export async function buildOutputs(files, opts = {}) {
     }
     return out;
   };
-  const lazyTextVols = lazyText.length ? await textVols(lazyText, names.lazyText) : [];
+  const isBulk = (f) => /\.wasm$|\.tpkpart\d+$/i.test(f.path);
+  const lazyTextVols = lazyText.length
+    ? await textVols([...lazyText.filter((f) => !isBulk(f)), ...lazyText.filter(isBulk)], names.lazyText, null, isBulk)
+    : [];
 
   // 卷索引：存储卷与延后卷各有哪些文件（[路径, 字节数, SHA-256 前 128 位]）
   const vols = {};
@@ -263,7 +271,8 @@ export async function renderEntries(template, files, groups, opts = {}) {
  *   modules —— ES 模块图：相对 import 改写 + import map + import.meta（站点有 ES 模块语法）
  *   runtime —— 运行时资源地址映射 setAttribute/属性/XHR（站点有任何脚本）
  *   lazy    —— 延后卷：挂起还没到的文件、到了再补（会分出延后卷时，见 needsLazyRuntime；增量基准里已有延后卷时调用方强制保留）
- * @param {{ worker?: boolean, modules?: boolean, runtime?: boolean, lazy?: boolean }} [opts] 强制保留/剥离
+ *   cssRuntime —— 运行时样式文本（JS 写入的 <style>、insertRule、FontFace）里的 url() 改写（脚本里出现 url( / FontFace；随 runtime 剥离）
+ * @param {{ worker?: boolean, modules?: boolean, runtime?: boolean, lazy?: boolean, cssRuntime?: boolean }} [opts] 强制保留/剥离
  */
 export function renderBootJs(template, files, opts = {}) {
   const m = template.match(BOOT_RE);
@@ -273,6 +282,7 @@ export function renderBootJs(template, files, opts = {}) {
     MOD: opts.modules ?? usesModules(files),
     RT: opts.runtime ?? usesScripts(files),
     LAZY: opts.lazy ?? needsLazyRuntime(files),
+    CSSRT: opts.cssRuntime ?? usesCssInScripts(files),
   };
   return stripSections(m[1], keep);
 }
@@ -299,7 +309,7 @@ export function needsLazyRuntime(files, opts = {}) {
   if (opts.lazy === false) return false;
   const lazy = opts.lazy instanceof Set ? opts.lazy : classifyLazy(files);
   if (!lazy.size) return false;
-  const { text, stored } = splitGroups(files.filter((f) => lazy.has(f.path)));
+  const { text, stored } = splitGroups(files.filter((f) => lazy.has(f.path) || lazy.has(f.path.replace(/\.tpkpart\d+$/, ''))));
   const sum = (a) => a.reduce((s, f) => s + f.bytes.length, 0);
   return sum(text) >= (opts.lazyTextMin ?? LAZY_TEXT_MIN) || sum(stored) >= (opts.lazyStoredMin ?? LAZY_STORED_MIN);
 }
@@ -320,6 +330,18 @@ export function usesModules(files) {
 export function usesScripts(files) {
   const td = new TextDecoder();
   return files.some((f) => SCRIPT_FILE.test(f.path) || (HTML_FILE.test(f.path) && /<script\b/i.test(td.decode(f.bytes))));
+}
+
+/** 站点脚本是否在运行时写 CSS 资源地址（url( 或 FontFace；含 HTML 内联脚本，判定从宽） */
+export function usesCssInScripts(files) {
+  const td = new TextDecoder();
+  return files.some((f) => {
+    if (SCRIPT_FILE.test(f.path)) return /url\(|FontFace/.test(td.decode(f.bytes));
+    if (!HTML_FILE.test(f.path)) return false;
+    const re = /<script\b[^>]*>([\s\S]*?)<\/script>/gi; let m; const h = td.decode(f.bytes);
+    while ((m = re.exec(h))) if (/url\(|FontFace/.test(m[1])) return true;
+    return false;
+  });
 }
 
 /** 站点脚本是否用到 Worker 或 import.meta.url（loader 需对应垫片） */

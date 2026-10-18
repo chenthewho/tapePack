@@ -209,17 +209,15 @@
   /*}TPK_WORKER*/
 
   // 定型（Blob.slice 带类型，零拷贝）+ 分片重组：>8MB 的文件被打散为 <name>.tpkpartN，零拷贝拼回原路径
-  // （分片只在首屏卷里，见 firstscreen.mjs）
+  // （延后的分片——wasm、大视频——等所在的卷都到了再拼，见下文 PT）
   files.forEach(function (b, k) { files.set(k, b.slice(0, b.size, typeOf(k))); });
-  var keys = Array.from(files.keys());
-  for (var ki = 0; ki < keys.length; ki++) {
-    var key = keys[ki];
-    if (!/\.tpkpart0$/.test(key)) continue;
-    var base = key.slice(0, -'.tpkpart0'.length), parts = [], k = 0;
+  function join(base) {
+    var parts = [], k = 0;
     while (files.has(base + '.tpkpart' + k)) { parts.push(files.get(base + '.tpkpart' + k)); k++; }
     files.set(base, new Blob(parts, { type: typeOf(base) }));
     for (var j = 0; j < k; j++) files.delete(base + '.tpkpart' + j);
   }
+  Array.from(files.keys()).forEach(function (key) { if (/\.tpkpart0$/.test(key) && !L.has(key)) join(key.slice(0, -9)); });
 
   // —— 延后文件 ——
   // L 里的路径还在延后卷里（图片 / 媒体、懒加载路由的 JS / CSS）。want(p) 取它所在的卷（同一卷只取一次），
@@ -234,7 +232,13 @@
   var vols = new Map(); // 卷序号 → 处理中的 Promise
   var setup = new Promise(function (r) { started = r; }); // 渲染段定下模块表后才预处理延后卷
   ready = function (p) { return files.has(p) && !L.has(p) && !prepping.has(p); };
-  known = function (p) { return files.has(p) || L.has(p); };
+  // 延后的分片文件：原路径 → 各分片路径。原路径算「已知、未到」，所有分片到齐才拼回
+  var PT = new Map();
+  L.forEach(function (k, key) {
+    var m = /^(.*)\.tpkpart(\d+)$/.exec(key);
+    if (m) { if (!PT.has(m[1])) PT.set(m[1], []); PT.get(m[1])[+m[2]] = key; }
+  });
+  known = function (p) { return files.has(p) || L.has(p) || PT.has(p); };
   function loadVol(k) {
     if (!vols.has(k)) vols.set(k, V[k]().then(function (es) {
       return setup.then(function () {
@@ -245,12 +249,14 @@
           if (/\.(css|m?js)$/i.test(e[0])) { prepping.set(e[0], k); got.push(e[0]); }
           L.delete(e[0]);
         });
+        PT.forEach(function (ps, base) { if (ps.every(function (x) { return files.has(x) && !L.has(x); })) { join(base); PT.delete(base); } });
         return prepLazy(got).then(function () { got.forEach(function (p) { prepping.delete(p); }); flush(); });
       });
     }));
     return vols.get(k);
   }
   want = function (p) {
+    if (PT.has(p)) return Promise.all(PT.get(p).map(function (x) { return L.has(x) ? loadVol(L.get(x)) : null; })).then(function () { return files.get(p); });
     var k = L.has(p) ? L.get(p) : prepping.get(p);
     return k === undefined ? Promise.resolve(files.get(p)) : loadVol(k).then(function () { return files.get(p); });
   };
@@ -631,6 +637,7 @@
         };
         /*}TPK_LAZY*/
       }
+      /*TPK_CSSRT{*/
       // 运行时样式文本里的 url()（JS 插入的 <style>：@font-face 字体、CSS-in-JS 背景图；insertRule / FontFace）：
       // 浏览器按原地址去请求，站内文件只在档案里 → 404。写入那一刻改写成 blob；
       // <style> 里指向延后文件的，等到了再按当前文本改写一次
@@ -675,6 +682,7 @@
         TF.prototype = OF.prototype;
         window.FontFace = TF;
       }
+      /*}TPK_CSSRT*/
       /*}TPK_RT*/
 
       // Worker 支持仅在站点 JS 用到时由打包器保留（否则剥离）

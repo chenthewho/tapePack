@@ -3,9 +3,11 @@
 // 延后的只有两类：
 //   1) 图片 / 媒体（png/jpg/webp/mp4…，svg 除外）：浏览器本来就是先出页面、图片后到；被首屏样式表
 //      （含 @import 链、内联 <style>、style 属性）引用的除外——背景图、样式里的图标跟着样式表走；
+//   1') wasm：只经运行时 fetch 取用（esbuild-wasm、ffmpeg.wasm 之类），页面出来后再到；用到时 fetch 等它；
 //   2) 只经 import() 动态加载的 ES 模块（Vite / React Router / Vue Router 的懒加载路由）及其独有的静态依赖，
 //      以及没被页面直接引用的 CSS（Vite 路由样式：由 JS 运行时插入 <link>）。
-// 其余一律首屏：HTML 页面、页面直接引用的脚本与样式表、静态 import 闭包、字体、wasm、JSON 等数据文件。
+// 其余一律首屏：HTML 页面、页面直接引用的脚本与样式表、静态 import 闭包、字体、JSON 等数据文件。
+// 超过 7.8MB 被切片（<name>.tpkpartN）的文件按原路径判断，各分片一起延后（loader 等分片到齐再拼回）。
 //
 // 分错只影响快慢、不影响正确：loader 对每个延后文件都能在用到时取到（阻塞类引用先等、图片类引用到了再补），
 // 所以这里宁可把拿不准的留在首屏。用到 Worker 的站点不分（Worker 内垫片按启动时的文件表映射）。
@@ -14,6 +16,7 @@
 
 
 const dec = new TextDecoder();
+const LAZY_BIN = /\.wasm$/i;
 export const LAZY_MEDIA = /\.(png|jpe?g|gif|webp|avif|ico|bmp|mp4|webm|ogv|ogg|mp3|wav|m4a|aac|flac)$/i;
 const JS = /\.m?js$/i;
 const CSS = /\.css$/i;
@@ -36,15 +39,18 @@ export function classifyLazy(files) {
   files = files.filter((f) => !f.path.startsWith('.tpk-')); // loader 渲染段、卷索引等打包器文件不参与
   if (spawnsWorker(files)) return new Set();
   const byPath = new Map(files.map((f) => [f.path, f]));
+  // 分片文件：原路径 → 各分片（站点里引用的是原路径）
+  const splits = new Map();
+  for (const f of files) { const m = /^(.*)\.tpkpart\d+$/.exec(f.path); if (m) { if (!splits.has(m[1])) splits.set(m[1], []); splits.get(m[1]).push(f.path); } }
   const texts = new Map();
-  const text = (p) => { if (!texts.has(p)) texts.set(p, dec.decode(byPath.get(p).bytes)); return texts.get(p); };
+  const text = (p) => { if (!texts.has(p)) texts.set(p, byPath.has(p) ? dec.decode(byPath.get(p).bytes) : ''); return texts.get(p); }; // 分片文件的原路径不在表里：按空文本
   const resolve = (ref, fromDir) => {
     if (!ref || /^(data:|blob:|https?:|\/\/|mailto:|tel:|javascript:|#)/i.test(ref)) return null;
     try {
       const u = new URL(ref, 'https://t.invalid/' + fromDir);
       if (u.origin !== 'https://t.invalid') return null;
       const p = decodeURIComponent(u.pathname).replace(/^\/+/, '');
-      return byPath.has(p) ? p : null;
+      return byPath.has(p) || splits.has(p) ? p : null;
     } catch { return null; }
   };
   // 模块说明符：第 1 组是引号，第 2 组是路径
@@ -124,9 +130,10 @@ export function classifyLazy(files) {
   for (const f of files) {
     const p = f.path;
     if (eager.has(p) || p.startsWith('.tpk-') || p.includes('.tpkpart')) continue;
-    if (LAZY_MEDIA.test(p)) lazy.add(p);
+    if (LAZY_MEDIA.test(p) || LAZY_BIN.test(p)) lazy.add(p);
     else if (CSS.test(p) && mentioned.has(p)) lazy.add(p);
   }
+  for (const [base, parts] of splits) if (!eager.has(base) && (LAZY_MEDIA.test(base) || LAZY_BIN.test(base))) parts.forEach((x) => lazy.add(x));
   return lazy;
 }
 

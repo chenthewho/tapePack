@@ -49,6 +49,18 @@ test('classifyLazy：延后模块之间成环 → 留首屏；起 Worker 的站�
   assert.ok(!classifyLazy([f(BOOT_PATH, 'x'), f('index.html', '<img src="i.png">'), f('i.png', bin(4))]).has(BOOT_PATH));
 });
 
+test('classifyLazy：只经运行时 fetch 的 wasm 延后；切片文件按原路径判断，各分片一起延后；首屏引用的留首屏', async () => {
+  const { splitBigFiles } = await import('../packages/core/src/assemble.mjs');
+  const site = [
+    f('index.html', '<script type="module" src="/a.js"></script><video src="/big.mp4"></video><link rel="preload" href="/eager.wasm" as="fetch">'),
+    f('a.js', 'const u="/esbuild.wasm";fetch(u);fetch("/small.wasm")'),
+    f('esbuild.wasm', bin(2500)), f('small.wasm', bin(500)), f('big.mp4', bin(2500)), f('eager.wasm', bin(2500)),
+  ];
+  const { files } = splitBigFiles(site, 1000);
+  const lazy = classifyLazy(files);
+  assert.deepEqual([...lazy].sort(), ['big.mp4.tpkpart0', 'big.mp4.tpkpart1', 'big.mp4.tpkpart2', 'esbuild.wasm.tpkpart0', 'esbuild.wasm.tpkpart1', 'esbuild.wasm.tpkpart2', 'small.wasm']);
+});
+
 test('buildOutputs：首屏 / 延后各自成卷，卷表带标志，卷索引列出存储卷与延后卷；延后太少并回首屏', async () => {
   const files = viteLike().map((x) => (/\.png$/.test(x.path) ? { ...x, bytes: bin(20_000, x.path.length) } : x));
   const lazy = classifyLazy(files);
@@ -65,6 +77,17 @@ test('buildOutputs：首屏 / 延后各自成卷，卷表带标志，卷索引�
   // 增量层卷名
   const dl = await buildOutputs(files, { ...io, lazy, lazyTextMin: 0, names: { text: 'd2', stored: 'd2s', lazyText: 'd2l', lazyStored: 'd2m' } });
   assert.deepEqual(dl.groups.map((g) => g[0]), ['d2.tpk', 'd2s.tpk', 'd2l.tpk', 'd2m.tpk']);
+});
+
+test('buildOutputs：延后的 wasm / 切片按原路径进延后卷，且与懒加载 JS 分卷（等小模块不必等几 MB）', async () => {
+  const files = [
+    f('index.html', '<script src="a.js"></script>'), f('a.js', 'fetch("/x.wasm")'),
+    f('lazy1.js', 'x'.repeat(20_000)), f('x.wasm.tpkpart0', bin(30_000, 1)), f('x.wasm.tpkpart1', bin(30_000, 2)), f('lazy2.js', 'y'.repeat(20_000)),
+  ];
+  const { outputs, groups } = await buildOutputs(files, { ...io, lazy: new Set(['lazy1.js', 'lazy2.js', 'x.wasm']), textBudget: 200_000 });
+  const lazyVols = outputs.filter((o) => o.lazy).map((o) => [o.path, [...extractAll(new Uint8Array(gunzipSync(o.bytes))).keys()].sort()]);
+  assert.deepEqual(lazyVols, [['g2.tpk', ['lazy1.js', 'lazy2.js']], ['g2b.tpk', ['x.wasm.tpkpart0', 'x.wasm.tpkpart1']]]);
+  assert.ok(groups.every(([p, fl]) => p === 'g0.tpk' || fl & G_LAZY));
 });
 
 test('embedVolumes：首屏卷要么全部内嵌（总量受限），要么都不内嵌；延后卷、保留卷不内嵌；all 全部内嵌', () => {
