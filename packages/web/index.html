@@ -702,6 +702,9 @@ a{color:#111111}a:hover{color:#F04D12}
                   </div>
                 </sc-if>
                 <p style="margin: 0; font-size: 14px; line-height: 1.7; color: #5F5E5A">{{dpPlanNote}}</p>
+                <sc-if value="{{dpFullOn}}">
+                  <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.6; cursor: pointer"><input type="checkbox" checked="{{dpFull}}" onChange="{{dpToggleFull}}" style="width: 16px; height: 16px; margin: 3px 0 0; accent-color: #111111"><span>{{x.fullRepack}}</span></label>
+                </sc-if>
                 <sc-if value="{{dpLeft}}">
                   <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.6; cursor: pointer"><input type="checkbox" checked="{{dpRmLeft}}" onChange="{{dpToggleRm}}" style="width: 16px; height: 16px; margin: 3px 0 0; accent-color: #111111"><span style="overflow-wrap: anywhere">{{dpLeftLabel}}</span></label>
                 </sc-if>

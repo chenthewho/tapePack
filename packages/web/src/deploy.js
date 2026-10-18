@@ -46,7 +46,7 @@ const cache = {
 export const dpInitial = () => ({
   open: false, step: 0, src: '', chain: 'xlayer', fixed: false, name: '',
   boxes: [], box: '', scanning: false, scanMsg: '', manual: '', manualErr: '', adding: false,
-  planBusy: false, planMsg: '', planErr: '', plan: null, rmLeft: false,
+  planBusy: false, planMsg: '', planErr: '', plan: null, rmLeft: false, full: false, // full：整体重新打包（不增量、删旧卷）
   run: null, done: null, recover: null, notice: '',
   left: [], leftMsg: '', // 页面打开时扫到的临时钱包余额（三条链），与自动退回结果
 });
@@ -194,17 +194,20 @@ export function dpController(comp) {
     const seq = ++S.planSeq, ctx = S.ctx, container = box.container;
     set({ planBusy: true, planErr: '', planMsg: 'base', plan: null });
     try {
-      let outputs = S.project.outputs, inc = null;
+      let outputs = S.project.outputs, inc = null, hasBase = false;
       if (S.project.prepared && !S.project.prepared.single) {
         // 增量：只下载文本卷；存储卷按文本层里的索引判断变化
         const base = await fetchBase(ctx, container, { onProgress: (p) => { if (seq === S.planSeq) set({ planMsg: 'base:' + p.path }); } }).catch(() => null);
         if (seq !== S.planSeq) return;
-        if (base) { inc = await assembleIncremental(S.project.prepared, base); if (inc.outputs) outputs = inc.outputs; }
+        hasBase = !!base;
+        // 整体重新打包：不按旧档案增量（旧卷里原样存储的 wasm 等也换成新格式），旧卷作为多余文件删除
+        if (base && !get().full) { inc = await assembleIncremental(S.project.prepared, base); if (inc.outputs) outputs = inc.outputs; }
       }
       set({ planMsg: 'diff' });
-      const plan = await planUpload(ctx, container, outputs, { removeLeftovers: get().rmLeft });
+      const plan = await planUpload(ctx, container, outputs, { removeLeftovers: get().rmLeft || get().full });
       if (seq !== S.planSeq) return;
       plan.inc = inc;
+      plan.hasBase = hasBase;
       plan.outputs = outputs;
       // 服务费按本次节省额计（增量更新单独计）；没有要写的交易就不收。
       // 封顶 $2 / 免费门槛 $0.10 按实时币价折算；取不到实时币价时本次不收（快照可能偏差数倍，宁可少收）
@@ -238,6 +241,7 @@ export function dpController(comp) {
       gas: p.gas.toString(), costWei: p.costWei.toString(), usd: usdOf(ctx.key, p.costWei),
       rows: rows.map((r) => ({ ...r, gas: r.gas.toString(), usd: usdOf(ctx.key, r.gas * gp + l1Per * BigInt(r.chunks)) })),
       inc: p.inc ? { mode: p.inc.mode, reason: p.inc.reason || '', changed: p.inc.stats?.changed?.length || 0, removed: p.inc.stats?.removed?.length || 0, delta: p.inc.stats?.delta || 0 } : null,
+      hasBase: !!p.hasBase,
       fee: f ? {
         mode: f.mode, rawCount: f.rawCount, rawUsd: usdOf(ctx.key, f.rawGas * gp), packedUsd: usdOf(ctx.key, f.packedGas * gp), savedUsd: f.savedUsd,
         feeUsd: f.feeUsd, feeNative: fmtNative(f.feeWei) + ' ' + ctx.currency, free: f.free, capped: f.capped, to: f.to, waived: !!f.waived,
@@ -247,6 +251,7 @@ export function dpController(comp) {
     };
   }
   function toggleRm() { set({ rmLeft: !get().rmLeft }); makePlan(); }
+  function toggleFull() { set({ full: !get().full }); makePlan(); }
 
   // —— 上传 ——
   async function start(auto = false) {
@@ -424,7 +429,7 @@ export function dpController(comp) {
     },
     refundLeft: (k) => () => refundLeft(k),
     dismissLeftMsg: () => set({ leftMsg: '' }),
-    connect, connectWC, disconnect, open, close, setChain, scan, addBox, goStep, toggleRm, start: () => start(false), stop, retry: () => retry(false), recover,
+    connect, connectWC, disconnect, open, close, setChain, scan, addBox, goStep, toggleRm, toggleFull, start: () => start(false), stop, retry: () => retry(false), recover,
     pickBox: (c) => () => { if (!S.busy) { S.planSeq++; set({ box: c, plan: null }); } },
     setManual: (e) => set({ manual: e.target.value, manualErr: '' }),
     busy: () => S.busy,
@@ -550,7 +555,9 @@ export function dpVals(comp, x, act) {
       v.dpFeeMode = f.mode === 'delta' ? x.feeModeDelta : x.feeModeFull;
     }
     v.dpPlanNote = notes.join(' ');
-    v.dpLeft = p.leftovers.length > 0;
+    v.dpFullOn = !!p.hasBase;
+    v.dpFull = d.full;
+    v.dpLeft = p.leftovers.length > 0 && !d.full; // 整体重打时旧卷一律删除
     v.dpLeftLabel = x.rmLeft(p.leftovers.length, p.leftovers.slice(0, 4).join('、') + (p.leftovers.length > 4 ? '…' : ''));
     v.dpRmLeft = d.rmLeft;
   }

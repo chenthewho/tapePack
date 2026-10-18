@@ -164,6 +164,7 @@ export class Component extends DCLogic {
       sumAria: '本次部署', sumArtifacts: '产物', sumChain: '链', sumTarget: '目标', sumFee: '费用', sumSig: '主钱包确认',
       backBtn: '← 上一步',
       // —— 服务费 ——
+      fullRepack: '整体重新打包：按最新格式重传全部文件，并删除旧版本的卷（打开更快、清掉过期内容；这一次的上传费用更高）',
       feeHead: '收费明细', feeModeFull: '按本次节省额计', feeModeDelta: '增量更新 · 单独计费',
       feeRaw: '原样上传（不用 TapePack）', feeRawDelta: (n) => '原样上传变化的 ' + n + ' 个文件', feePacked: '用 TapePack 上传', feePackedDelta: '用 TapePack 只传增量',
       feeSaved: '本次节省', feeLine: (cap, min) => '服务费 = 节省额 × 20%（封顶 $' + cap + '，节省不到 $' + min.toFixed(2) + ' 免费）',
@@ -313,6 +314,7 @@ export class Component extends DCLogic {
       sumAria: 'This deployment', sumArtifacts: 'Output', sumChain: 'Chain', sumTarget: 'Target', sumFee: 'Fee', sumSig: 'Wallet confirmations',
       backBtn: '← Back',
       // —— Service fee ——
+      fullRepack: 'Repack the whole site: re-upload everything in the latest format and remove the old version’s volumes (faster to open, clears outdated content; this upload costs more)',
       feeHead: 'Fee breakdown', feeModeFull: 'Based on this upload’s savings', feeModeDelta: 'Incremental update · charged separately',
       feeRaw: 'Uploading as-is (without TapePack)', feeRawDelta: (n) => 'Uploading the ' + n + ' changed files as-is', feePacked: 'Uploading with TapePack', feePackedDelta: 'TapePack delta only',
       feeSaved: 'You save', feeLine: (cap, min) => 'Service fee = 20% of savings (max $' + cap + ', free under $' + min.toFixed(2) + ' saved)',
@@ -655,7 +657,7 @@ export class Component extends DCLogic {
       deployNote: x.deployNote,
       dpClose: dp.close, dpRescan: () => dp.scan(true), dpCanRescan: !s.dp.fixed && !!s.wal && !s.dp.scanning, dpNotFixed: !s.dp.fixed,
       dpAddBox: dp.addBox, dpAddBoxKey: onEnter(dp.addBox), dpSetManual: dp.setManual, dpToPlan: () => dp.goStep(2), dpReplan: () => dp.goStep(2),
-      dpToggleRm: dp.toggleRm, dpStart: dp.start, dpStop: dp.stop, dpRetry: dp.retry, dpRecoverGo: dp.recover,
+      dpToggleRm: dp.toggleRm, dpToggleFull: dp.toggleFull, dpStart: dp.start, dpStop: dp.stop, dpRetry: dp.retry, dpRecoverGo: dp.recover,
       dpCopy: dp.copy, dpShare: dp.share,
       ledA: Math.round(50 * ease(s.cnt)),
       ledB: Math.round(80 * ease(s.cnt)),
