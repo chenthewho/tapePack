@@ -6,6 +6,9 @@ import { adInitial, adController, adVals } from './addr.js';
 import { dpInitial, dpController, dpVals } from './deploy.js';
 import { refreshPrices, onPrices } from './prices.js';
 
+// tape:// 把页面放在没有 allow-forms 的沙箱 iframe 里，<form> 提交会被浏览器拦下：输入框改用回车键触发
+const onEnter = (f) => (e) => { if (e.key === 'Enter' && !e.isComposing) f(e); };
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -625,6 +628,7 @@ export class Component extends DCLogic {
       goUpload: setTab('upload'),
       goAddr: setTab('addr'),
       check: (e) => { dp.close(); this._ad.start(e); }, // 重新「看看能省多少」时收起上传面板
+      checkKey: onEnter((e) => { dp.close(); this._ad.start(e); }),
       adStop: this._ad.stop, adResume: this._ad.resume, adSwitchRpc: this._ad.switchRpc,
       ...dpVals(this, x, dp),
       walletOff: s.wallet !== 'on',
@@ -650,7 +654,7 @@ export class Component extends DCLogic {
       wbDeploy: () => { const p = wbProject(); if (p) dp.open(p); },
       deployNote: x.deployNote,
       dpClose: dp.close, dpRescan: () => dp.scan(true), dpCanRescan: !s.dp.fixed && !!s.wal && !s.dp.scanning, dpNotFixed: !s.dp.fixed,
-      dpAddBox: dp.addBox, dpSetManual: dp.setManual, dpToPlan: () => dp.goStep(2), dpReplan: () => dp.goStep(2),
+      dpAddBox: dp.addBox, dpAddBoxKey: onEnter(dp.addBox), dpSetManual: dp.setManual, dpToPlan: () => dp.goStep(2), dpReplan: () => dp.goStep(2),
       dpToggleRm: dp.toggleRm, dpStart: dp.start, dpStop: dp.stop, dpRetry: dp.retry, dpRecoverGo: dp.recover,
       dpCopy: dp.copy, dpShare: dp.share,
       ledA: Math.round(50 * ease(s.cnt)),

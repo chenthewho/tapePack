@@ -474,12 +474,12 @@ a{color:#111111}a:hover{color:#F04D12}
   <sc-if value="{{isAddr}}" hint-placeholder-val="{{ false }}">
     <div role="tabpanel" aria-label="{{x.tabAddr}}" class="tp-pop" style="margin-top: 14px; border: 1.5px solid #111111; background: #F7F6F3; padding: clamp(32px, 5vw, 64px) clamp(20px, 4vw, 56px)">
       <p style="margin: 0; font-size: clamp(22px, 2.6vw, 32px); font-weight: 900">{{x.addrTitle}}</p>
-      <form onSubmit="{{check}}" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px">
         <label style="flex: 1 1 380px; display: flex; flex-direction: column; gap: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: .08em; color: #5F5E5A">{{x.addrLabel}}
-          <input type="text" value="{{addr}}" onChange="{{onAddr}}" placeholder="{{x.addrPh}}" spellcheck="false" style="height: 56px; padding: 0 16px; border: 1.5px solid #111111; border-radius: 2px; background: #EFEEEA; font-family: var(--mono); font-size: 16px; color: #111111">
+          <input type="text" value="{{addr}}" onChange="{{onAddr}}" onKeyDown="{{checkKey}}" placeholder="{{x.addrPh}}" spellcheck="false" style="height: 56px; padding: 0 16px; border: 1.5px solid #111111; border-radius: 2px; background: #EFEEEA; font-family: var(--mono); font-size: 16px; color: #111111">
         </label>
-        <button type="submit" class="tp-cta" style="align-self: flex-end; height: 56px; padding: 0 28px; border: 1.5px solid #111111; border-radius: 2px; background: #F04D12; color: #111111; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .1em">{{x.addrSubmit}}</button>
-      </form>
+        <button type="button" onClick="{{check}}" class="tp-cta" style="align-self: flex-end; height: 56px; padding: 0 28px; border: 1.5px solid #111111; border-radius: 2px; background: #F04D12; color: #111111; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .1em">{{x.addrSubmit}}</button>
+      </div>
       <sc-if value="{{adBusy}}">
         <div role="status" aria-live="polite" class="tp-pop tp-ad-busy" style="margin-top: 24px; padding-top: 20px; border-top: 1px solid rgba(17,17,17,.14)">
           <svg viewBox="0 0 240 80" aria-hidden="true" style="width: 100%; max-width: 160px"><rect x="1" y="1" width="238" height="78" rx="39" fill="none" stroke="#111111" style="stroke-width: 1.5"></rect><g class="tp-spin-slow"><circle cx="70" cy="40" r="20" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="68" y="22" width="4" height="7" fill="#111111"></rect><rect x="68" y="22" width="4" height="7" fill="#111111" transform="rotate(120 70 40)"></rect><rect x="68" y="22" width="4" height="7" fill="#111111" transform="rotate(240 70 40)"></rect></g><g class="tp-spin-run"><circle cx="170" cy="40" r="20" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="168" y="22" width="4" height="7" fill="#111111"></rect><rect x="168" y="22" width="4" height="7" fill="#111111" transform="rotate(120 170 40)"></rect><rect x="168" y="22" width="4" height="7" fill="#111111" transform="rotate(240 170 40)"></rect></g></svg>
@@ -656,12 +656,12 @@ a{color:#111111}a:hover{color:#F04D12}
                 <sc-if value="{{dpScanText}}"><p role="status" style="margin: 8px 0 0; font-family: var(--mono); font-size: 12px; color: #5F5E5A; overflow-wrap: anywhere">{{dpScanText}}</p></sc-if>
               </div>
               <sc-if value="{{dpNotFixed}}">
-                <form onSubmit="{{dpAddBox}}" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end">
+                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end">
                   <label style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; font-family: var(--mono); font-size: 11px; color: #5F5E5A">{{x.addByName}}
-                    <input type="text" value="{{dpManual}}" onChange="{{dpSetManual}}" placeholder="1.2.344" spellcheck="false" style="height: 46px; padding: 0 12px; border: 1px solid rgba(17,17,17,.3); border-radius: 2px; background: #F7F6F3; font-family: var(--mono); font-size: 14px; color: #111111">
+                    <input type="text" value="{{dpManual}}" onChange="{{dpSetManual}}" onKeyDown="{{dpAddBoxKey}}" placeholder="1.2.344" spellcheck="false" style="height: 46px; padding: 0 12px; border: 1px solid rgba(17,17,17,.3); border-radius: 2px; background: #F7F6F3; font-family: var(--mono); font-size: 14px; color: #111111">
                   </label>
-                  <button type="submit" class="tp-line" style="height: 46px; padding: 0 18px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">{{x.addBtn}}</button>
-                </form>
+                  <button type="button" onClick="{{dpAddBox}}" class="tp-line" style="height: 46px; padding: 0 18px; border: 1px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px">{{x.addBtn}}</button>
+                </div>
                 <sc-if value="{{dpManualErr}}"><p role="alert" style="margin: -12px 0 0; font-size: 13px; overflow-wrap: anywhere">{{dpManualErr}}</p></sc-if>
               </sc-if>
               <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #5F5E5A">{{x.diffNote}}</p>
