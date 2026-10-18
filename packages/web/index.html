@@ -60,6 +60,7 @@ a{color:#111111}a:hover{color:#F04D12}
 .tp-cta:hover{transform:translateY(-2px);box-shadow:0 10px 0 -4px #111111}
 .tp-line{transition:background .15s,color .15s}
 .tp-line:hover{background:#111111 !important;color:#EFEEEA !important}
+.tp-play:hover .tp-play-ic{border-color:#EFEEEA !important}
 .tp-card{transition:translate .2s}
 .tp-file{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .tp-file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
@@ -206,6 +207,10 @@ a{color:#111111}a:hover{color:#F04D12}
     <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 26px">
       <a href="#try" onClick="{{goUpload}}" class="tp-cta" style="display: inline-flex; align-items: center; min-height: 54px; padding: 0 28px; background: #F04D12; color: #111111; text-decoration: none; border: 1.5px solid #111111; border-radius: 2px; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .1em">{{x.start}}</a>
       <a href="#try" onClick="{{goAddr}}" class="tp-line" style="display: inline-flex; align-items: center; min-height: 54px; padding: 0 28px; border: 1.5px solid #111111; text-decoration: none; border-radius: 2px; font-family: var(--mono); font-size: 13px; letter-spacing: .1em">{{x.seeSave}}</a>
+      <button type="button" onClick="{{openVideo}}" aria-haspopup="dialog" class="tp-line tp-play" style="display: inline-flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 22px 0 12px; border: 1.5px solid #111111; border-radius: 2px; background: transparent; color: #111111; font-family: var(--mono); font-size: 13px; letter-spacing: .1em">
+        <span aria-hidden="true" class="tp-play-ic" style="width: 32px; height: 32px; border-radius: 50%; background: #F04D12; border: 1.5px solid #111111; display: flex; align-items: center; justify-content: center"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M3 1.5 L10.5 6 L3 10.5 Z" fill="#111111"></path></svg></span>
+        {{x.watchDemo}}
+      </button>
     </div>
     <!-- 磁带机 -->
     <div class="tp-zoom" style="margin: 44px auto 0; max-width: 1080px; text-align: left; background: #111111; border-radius: 22px; padding: clamp(16px, 2vw, 26px) clamp(18px, 3vw, 44px); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 18px clamp(32px, 5vw, 72px); box-shadow: inset 0 0 0 1px #2A2926, 0 32px 56px -34px rgba(17,17,17,.7)">
@@ -947,6 +952,20 @@ a{color:#111111}a:hover{color:#F04D12}
         </div>
       </sc-if>
       <div style="height: 20px"></div>
+    </div>
+  </div>
+</sc-if>
+
+<!-- 演示视频弹窗（放在最后：开关时不挪动前面节点的位置） -->
+<sc-if value="{{videoOpen}}" hint-placeholder-val="{{ false }}">
+  <div ref="{{videoRef}}" style="position: fixed; inset: 0; z-index: 110; display: flex; align-items: center; justify-content: center; padding: 16px">
+    <button type="button" aria-label="{{x.close}}" tabindex="-1" onClick="{{closeVideo}}" style="position: absolute; inset: 0; border: 0; background: rgba(17,17,17,.82); cursor: default"></button>
+    <div role="dialog" aria-modal="true" aria-label="{{x.demoTitle}}" class="tp-pop" style="position: relative; width: min(100%, 1120px); background: #111111; border: 1.5px solid #111111; box-shadow: 0 14px 0 -4px #F04D12">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; color: #EFEEEA">
+        <span style="font-family: var(--mono); font-size: 12px; letter-spacing: .1em">{{x.demoTitle}}</span>
+        <button type="button" data-vclose aria-label="{{x.close}}" onClick="{{closeVideo}}" style="width: 40px; height: 40px; border: 1.5px solid #5F5E5A; border-radius: 50%; background: transparent; color: #EFEEEA; font-family: var(--mono); font-size: 16px">×</button>
+      </div>
+      <video dc-src="{{demoVideo}}" controls autoplay playsinline preload="auto" style="display: block; width: 100%; aspect-ratio: 16 / 9; background: #000">{{x.demoFallback}}<a href="{{demoVideo}}" target="_blank" rel="noopener noreferrer">{{x.demoOpenTab}}</a></video>
     </div>
   </div>
 </sc-if>

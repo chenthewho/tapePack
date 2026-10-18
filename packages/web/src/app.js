@@ -8,13 +8,15 @@ import { refreshPrices, onPrices } from './prices.js';
 
 // tape:// 把页面放在没有 allow-forms 的沙箱 iframe 里，<form> 提交会被浏览器拦下：输入框改用回车键触发
 const onEnter = (f) => (e) => { if (e.key === 'Enter' && !e.isComposing) f(e); };
+// 首页演示视频：放在 OSS 上，不打进站点（链上按字节计费）；TapeKit 各外壳的 CSP 都允许 media-src https:
+const DEMO_VIDEO = 'https://thewho.oss-cn-hangzhou.aliyuncs.com/tapepack/tapevideo.mp4';
 
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
     let lang = 'zh';
     try { const v = window.localStorage.getItem('tp-lang'); if (v === 'en' || v === 'zh') lang = v; } catch (err) {}
-    this.state = { lang, tab: 'upload', addr: '', faq: 0, active: 'top', prog: 0, cnt: 0, res: 1, wallet: null, walletIdx: -1, walletOpen: false, walletMenu: false, wal: null, walletList: [], walletErr: '', wb: wbInitial(), ad: adInitial(), dp: dpInitial() };
+    this.state = { lang, tab: 'upload', addr: '', faq: 0, active: 'top', prog: 0, cnt: 0, res: 1, wallet: null, walletIdx: -1, walletOpen: false, walletMenu: false, wal: null, walletList: [], walletErr: '', videoOpen: false, wb: wbInitial(), ad: adInitial(), dp: dpInitial() };
     this._D = this._dicts();
     this._wb = wbController(this);
     this._ad = adController(this);
@@ -24,6 +26,21 @@ export class Component extends DCLogic {
       this._tween('res', 1200);
       setTimeout(() => document.getElementById('save')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
     };
+    // 演示视频弹窗：打开时记住焦点、关闭后还回去；Esc 关闭；移出 DOM 时浏览器自动停止播放。
+    // 这几个函数只建一次：ref 换了函数才会重跑，滚动等重渲染不会反复抢焦点
+    this._openVideo = () => { this._vFocus = document.activeElement; this.setState({ videoOpen: true, walletMenu: false }); };
+    this._closeVideo = () => {
+      this.setState({ videoOpen: false });
+      const f = this._vFocus; this._vFocus = null;
+      if (f && f.focus) setTimeout(() => { try { f.focus(); } catch (err) {} }, 0);
+    };
+    this._videoRef = (el) => {
+      if (!el) return;
+      const v = el.querySelector('video');
+      if (v) { const r = v.play(); if (r && r.catch) r.catch(() => {}); } // 已有 autoplay，再补一次：个别浏览器只认点击后的 play()
+      const c = el.querySelector('[data-vclose]'); if (c) c.focus();
+    };
+    this._onKey = (e) => { if (e.key === 'Escape' && this.state.videoOpen) this._closeVideo(); };
     if (import.meta.env.DEV) window.__tpWb = this._wb; // 开发调试：自动化里直接喂文件集
     this._t0 = performance.now();
     this._titleDefs = [{ i: 1, id: 'how', label: 'HOW' }, { i: 2, id: 'try', label: 'TRY' }, { i: 3, id: 'works', label: 'WORKS' }, { i: 4, id: 'faq', label: 'FAQ' }];
@@ -76,7 +93,7 @@ export class Component extends DCLogic {
     const zh = {
       homeAria: 'TapePack 首页', xAria: '在 X 上联系 @thewhoChen（新窗口打开）', navAria: '主导航', idxAria: '章节索引', langLabel: '语言', footAria: '页脚',
       nav: ['怎么用', '试一试', '原理', '常见问题'],
-      connect: '连接钱包', walletMenuAria: '钱包已连接，打开菜单', disconnect: '断开连接', start: '▶ 开始压缩', seeSave: '看看能省多少',
+      connect: '连接钱包', walletMenuAria: '钱包已连接，打开菜单', disconnect: '断开连接', start: '▶ 开始压缩', seeSave: '看看能省多少', watchDemo: '观看演示', demoTitle: 'TapePack 演示视频', demoOpenTab: '在新标签页打开 ↗', demoFallback: '你的浏览器无法直接播放，',
       h1a: '体积更小，文件更少，', h1b: '费用更低。',
       subA: '上传到链上的费用由', subB: '数据大小', subC: '和', subD: '文件数量', subE: '决定，TapePack 把两者一起降下来。',
       bigA: '以更低的存储成本，支持', bigB: '大型 DeWEB 应用', bigC: '完整上传至链上。',
@@ -226,7 +243,7 @@ export class Component extends DCLogic {
     const en = {
       homeAria: 'TapePack home', xAria: 'Contact @thewhoChen on X (opens in a new tab)', navAria: 'Main navigation', idxAria: 'Section index', langLabel: 'Language', footAria: 'Footer',
       nav: ['Steps', 'Try it', 'How it works', 'FAQ'],
-      connect: 'Connect wallet', walletMenuAria: 'Wallet connected, open menu', disconnect: 'Disconnect', start: '▶ Compress now', seeSave: 'See your savings',
+      connect: 'Connect wallet', walletMenuAria: 'Wallet connected, open menu', disconnect: 'Disconnect', start: '▶ Compress now', seeSave: 'See your savings', watchDemo: 'Watch demo', demoTitle: 'TapePack demo video', demoOpenTab: 'Open in a new tab ↗', demoFallback: 'Your browser can’t play this video here. ',
       h1a: 'Smaller size, fewer files, ', h1b: 'lower fees.',
       subA: 'On-chain upload fees depend on ', subB: 'data size', subC: ' and ', subD: 'file count', subE: ' — TapePack cuts both.',
       bigA: 'Lower storage costs make it practical to upload ', bigB: 'large DeWEB apps', bigC: ' entirely on-chain.',
@@ -377,6 +394,7 @@ export class Component extends DCLogic {
   }
   componentDidMount() {
     guardWindowDrop();
+    window.addEventListener('keydown', this._onKey);
     this._dp.mount();
     // 实时币价：拿到后重算页面上的美元金额
     onPrices(() => this.forceUpdate());
@@ -423,6 +441,7 @@ export class Component extends DCLogic {
     this._tw[key] = requestAnimationFrame(step);
   }
   componentWillUnmount() {
+    window.removeEventListener('keydown', this._onKey);
     window.removeEventListener('scroll', this._onScroll);
     if (this._raf) cancelAnimationFrame(this._raf);
     if (this._t) clearTimeout(this._t);
@@ -647,6 +666,11 @@ export class Component extends DCLogic {
       notConnecting: s.wallet !== 'connecting',
       wallets: wl.map((w, i) => ({ name: w.name, ini: w.name.slice(0, 2), icon: w.icon, hasIcon: !!w.icon, noIcon: !w.icon, pick: () => dp.connect(i) })),
       connectWC: dp.connectWC,
+      videoOpen: s.videoOpen,
+      demoVideo: DEMO_VIDEO,
+      openVideo: this._openVideo,
+      closeVideo: this._closeVideo,
+      videoRef: this._videoRef,
       openWallet: () => this.setState({ walletOpen: true, walletMenu: false, walletErr: '' }),
       closeWallet: () => this.setState({ walletOpen: false, wallet: s.wallet === 'connecting' ? null : s.wallet }),
       toggleWalletMenu: () => this.setState({ walletMenu: !s.walletMenu }),
