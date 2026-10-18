@@ -609,8 +609,9 @@ export class Component extends DCLogic {
       ...wbVals(this, x, wb),
       ...adVals(this, x, this._ad),
       adToggleDetail: this._ad.toggleDetail, adDownload: this._ad.download,
-      wbDragOver: wb.dragOver, wbDragLeave: wb.dragLeave, wbDrop: wb.drop, wbPickDir: wb.pickDir, wbPickZip: wb.pickZip,
-      wbDemo: wb.demo, wbPack: wb.pack, wbReset: wb.reset, wbDownload: wb.download, wbToTapeCode: wb.toTapeCode, wbToggleArt: wb.toggleArt,
+      // 换站点 / 重新选择 / 载入新站点时收起上传面板（面板里是上一个站点的计划；上传进行中不收）
+      wbDragOver: wb.dragOver, wbDragLeave: wb.dragLeave, wbDrop: (e) => { dp.close(); wb.drop(e); }, wbPickDir: (e) => { dp.close(); wb.pickDir(e); }, wbPickZip: (e) => { dp.close(); wb.pickZip(e); },
+      wbDemo: () => { dp.close(); wb.demo(); }, wbPack: wb.pack, wbReset: () => { dp.close(); wb.reset(); }, wbDownload: wb.download, wbToTapeCode: wb.toTapeCode, wbToggleArt: wb.toggleArt,
       x, langs, navItems, howSteps, tryTabs, faqs,
       trust: x.trust,
       heroLetters: 'TAPEPACK'.split('').map((c) => ({ c })),
@@ -625,7 +626,7 @@ export class Component extends DCLogic {
       onAddr: (e) => this.setState({ addr: e.target.value }),
       goUpload: setTab('upload'),
       goAddr: setTab('addr'),
-      check: this._ad.start,
+      check: (e) => { dp.close(); this._ad.start(e); }, // 重新「看看能省多少」时收起上传面板
       adStop: this._ad.stop, adResume: this._ad.resume, adSwitchRpc: this._ad.switchRpc,
       ...dpVals(this, x, dp),
       walletOff: s.wallet !== 'on',

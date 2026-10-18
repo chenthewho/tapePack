@@ -22,6 +22,8 @@ export const OPERATOR_MARGIN = 30 * 60;     // 剩余有效期不足 30 分钟�
 // 充值缓冲（用不完的会退回）：TapeCode 在需要额之外多充 0.001 原生币
 const FUND_BUFFER = { xlayer: parseEther('0.001'), bnb: parseEther('0.0002'), base: parseEther('0.00003') };
 const CALL_BATCH = 400;                      // Multicall3 每批调用数（与 TapeCode 相同）
+const SCAN_PAR = 8;                          // 扫持有的电路编号：并发批数（16 反而被公共节点限流变慢）
+const SCAN_BATCH = 1000;                     // 扫编号每批个数（大批少请求：限流按请求数算）
 
 export const INTERFACES = {
   multicall: new Interface(['function aggregate3((address target,bool allowFailure,bytes callData)[] calls) view returns ((bool success,bytes returnData)[])']),
@@ -100,10 +102,10 @@ async function read(ctx, to, iface, fn, args = []) {
 }
 
 /** Multicall3 批量只读调用；失败项为 null */
-export async function multicall(ctx, calls) {
+export async function multicall(ctx, calls, batchSize = CALL_BATCH) {
   const out = new Array(calls.length).fill(null);
-  for (let i = 0; i < calls.length; i += CALL_BATCH) {
-    const batch = calls.slice(i, i + CALL_BATCH);
+  for (let i = 0; i < calls.length; i += batchSize) {
+    const batch = calls.slice(i, i + batchSize);
     const data = I.multicall.encodeFunctionData('aggregate3', [batch.map((c) => ({ target: c.target, allowFailure: true, callData: c.callData }))]);
     const [res] = I.multicall.decodeFunctionResult('aggregate3', await ethCall(ctx, MULTICALL3, data));
     res.forEach(([ok, ret], k) => { if (ok && ret !== '0x') out[i + k] = ret; });
@@ -135,17 +137,50 @@ export async function listContainers(ctx, owner, opts = {}) {
   const bals = await multicall(ctx, cpus.map((a) => ({ target: a, callData: I.cpu.encodeFunctionData('balanceOf', [owner]) })));
   const held = cpus.map((cpu, i) => ({ cpu, cpuIndex: i, bal: Number(dec(I.cpu, 'balanceOf', bals[i])?.[0] ?? 0) })).filter((x) => x.cpu && x.bal > 0);
 
+  // 处理器不支持枚举（无 ERC721Enumerable），公共节点也不给长区间 eth_getLogs，只能按编号批量 ownerOf。
+  // 多批并发（SCAN_PAR 路，每批 SCAN_BATCH 个），从新到旧扫，找齐 balanceOf 个数即停。
+  // 增量：缓存里记着上次找到的编号与当时的最大编号——先核对旧编号是否仍归你、只扫新铸的编号，
+  // 个数与 balanceOf 对上就不再全扫（对不上，比如别人转给你一个旧编号，才退回全扫）。
+  // 2026-10-17 BNB 实测（处理器 30，17,871 个编号，持有 6 个）：串行 60 秒 → 并发约 25 秒；增量复扫约 1 秒
+  const ownerOfAll = async (cpu, ids) => {
+    const mine = [];
+    for (let i = 0; i < ids.length; i += SCAN_BATCH * SCAN_PAR) {
+      const chunk = ids.slice(i, i + SCAN_BATCH * SCAN_PAR);
+      const parts = [];
+      for (let j = 0; j < chunk.length; j += SCAN_BATCH) parts.push(chunk.slice(j, j + SCAN_BATCH));
+      const results = await Promise.all(parts.map((p) => multicall(ctx, p.map((id) => ({ target: cpu, callData: I.cpu.encodeFunctionData('ownerOf', [id]) })), SCAN_BATCH)));
+      results.forEach((res, b) => res.forEach((r, k) => { const o = dec(I.cpu, 'ownerOf', r)?.[0]; if (o && getAddress(o) === owner) mine.push(parts[b][k]); }));
+    }
+    return mine;
+  };
+  const tokKey = 'tokens-' + ctx.chainId + '-' + owner;
+  const prev = opts.cache?.get(tokKey) || {}; // { [cpu]: { max, ids } }
+  const next = {};
   const tokens = [];
   for (const h of held) {
     const max = Number((await read(ctx, h.cpu, I.cpu, 'nextId'))[0]);
-    let found = 0;
-    for (let from = 1; from <= max && found < h.bal; from += CALL_BATCH) {
-      const ids = Array.from({ length: Math.min(CALL_BATCH, max - from + 1) }, (_, k) => from + k);
-      const res = await multicall(ctx, ids.map((id) => ({ target: h.cpu, callData: I.cpu.encodeFunctionData('ownerOf', [id]) })));
-      res.forEach((r, k) => { const o = dec(I.cpu, 'ownerOf', r)?.[0]; if (o && getAddress(o) === owner) { tokens.push({ ...h, tokenId: ids[k] }); found++; } });
-      prog({ phase: 'tokens', cpuIndex: h.cpuIndex, scanned: Math.min(from + CALL_BATCH - 1, max), max, found: tokens.length });
+    const p = prev[h.cpu];
+    let ids = null;
+    if (p && p.max <= max) {
+      const range = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, k) => a + k);
+      const quick = await ownerOfAll(h.cpu, [...p.ids, ...range(p.max + 1, max)]);
+      if (quick.length === h.bal) ids = quick;
+      prog({ phase: 'tokens', cpuIndex: h.cpuIndex, scanned: max, max, found: tokens.length + quick.length, quick: true });
     }
+    if (!ids) {
+      ids = [];
+      let hi = max, scanned = 0;
+      while (hi >= 1 && ids.length < h.bal) {
+        const lo = Math.max(1, hi - SCAN_BATCH * SCAN_PAR + 1);
+        ids.push(...(await ownerOfAll(h.cpu, Array.from({ length: hi - lo + 1 }, (_, k) => hi - k))));
+        scanned += hi - lo + 1; hi = lo - 1;
+        prog({ phase: 'tokens', cpuIndex: h.cpuIndex, scanned, max, found: tokens.length + ids.length });
+      }
+    }
+    next[h.cpu] = { max, ids };
+    for (const id of ids) tokens.push({ ...h, tokenId: id });
   }
+  opts.cache?.set(tokKey, next);
   return describeTokens(ctx, tokens);
 }
 
