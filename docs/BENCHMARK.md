@@ -90,6 +90,7 @@ loader 原为单个 ~7.7KB 的未压缩 index.html。现拆为两段：
 | 查看器里 React Router 落到 404 | 沙盒地址是外壳的 `/viewer/frame.html` | 沙盒内 `history.replaceState` 到本页站点路径（须用外壳来源拼绝对地址） |
 | 偶发读到默认样式 | 站点脚本早于样式表加载完执行 | 执行脚本前等样式表就绪（浏览器「阻塞脚本的样式表」语义） |
 | Vue「关于」页静态图片 404 | Vue 编译器把大段静态模板字符串化，经 `innerHTML`（Chrome 下为 TrustedHTML 对象）插入，`<img src>` 不经过 setAttribute | 接管 `innerHTML` / `outerHTML` / `insertAdjacentHTML` / `createContextualFragment`，解析前改写 HTML 字符串里的资源地址（含 TrustedHTML；页面强制 Trusted Types 时退回原值）；同样覆盖 `v-html`、React `dangerouslySetInnerHTML` |
+| JS 插入的 `@font-face` 字体 404（TapePack 网页版自身） | 运行时写入 `<style>` 的 `url()` 不经过渲染时的 CSS 改写，浏览器按原地址请求，站内文件只在档案里 | 接管 `<style>` 的 `textContent` / `innerHTML` / `innerText` 与追加文本节点、`CSSStyleSheet.insertRule` / `replace` / `replaceSync`、`new FontFace(…, 'url(…)')`，写入时改写 `url()` 为 blob；`<style>` 里指向延后文件的到了再改写一次 |
 
 按需打包：无 ES 模块的站点剥离模块图，无任何脚本的站点再剥离运行时映射（`renderBootJs` 的 `modules` / `runtime`，判定从宽）。代价：有脚本的小站渲染段 gzip 后约 +0.6KB（landing gas 节省 45.7% → 40.4%，含其后增量合入逻辑），纯静态站基本不变（docs 83.8% → 83.4%）。
 

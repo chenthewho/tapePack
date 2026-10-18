@@ -631,6 +631,50 @@
         };
         /*}TPK_LAZY*/
       }
+      // 运行时样式文本里的 url()（JS 插入的 <style>：@font-face 字体、CSS-in-JS 背景图；insertRule / FontFace）：
+      // 浏览器按原地址去请求，站内文件只在档案里 → 404。写入那一刻改写成 blob；
+      // <style> 里指向延后文件的，等到了再按当前文本改写一次
+      function fixStyle(el) {
+        var t = tc.get.call(el), f = cssFix(t);
+        if (f !== t) tc.set.call(el, f);
+        /*TPK_LAZY{*/
+        var ps = [];
+        f.replace(CSS_URL, function (m, q, ref) { ps = ps.concat(pendIn(ref)); return m; });
+        if (ps.length) Promise.all(ps.map(want)).then(function () { if (el.isConnected) fixStyle(el); }).catch(function () {});
+        /*}TPK_LAZY*/
+      }
+      var tc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+      if (window.HTMLStyleElement && tc && tc.set) {
+        ['textContent', 'innerHTML', 'innerText'].forEach(function (k) {
+          var d = Object.getOwnPropertyDescriptor(k === 'textContent' ? Node.prototype : k === 'innerHTML' ? Element.prototype : HTMLElement.prototype, k);
+          if (!d || !d.set) return;
+          Object.defineProperty(HTMLStyleElement.prototype, k, {
+            configurable: true, enumerable: d.enumerable, get: d.get,
+            set: function (v) { d.set.call(this, v); fixStyle(this); },
+          });
+        });
+        // style.appendChild(document.createTextNode(css))（emotion 开发模式等）
+        ['appendChild', 'insertBefore'].forEach(function (k) {
+          var o = Node.prototype[k];
+          Node.prototype[k] = function (n) {
+            var r = o.apply(this, arguments);
+            if (this.localName === 'style' && n && (n.nodeType === 3 || n.nodeType === 11)) fixStyle(this);
+            return r;
+          };
+        });
+      }
+      if (window.CSSStyleSheet) {
+        var SS = CSSStyleSheet.prototype;
+        if (SS.insertRule) { var ir = SS.insertRule; SS.insertRule = function (r) { var a = Array.prototype.slice.call(arguments); a[0] = cssFix(r); return ir.apply(this, a); }; }
+        if (SS.replace) { var rp = SS.replace; SS.replace = function (t) { return rp.call(this, cssFix(t)); }; }
+        if (SS.replaceSync) { var rs = SS.replaceSync; SS.replaceSync = function (t) { return rs.call(this, cssFix(t)); }; }
+      }
+      if (window.FontFace) {
+        var OF = window.FontFace;
+        var TF = function (fam, src, desc) { return new OF(fam, typeof src === 'string' ? cssFix(src) : src, desc); };
+        TF.prototype = OF.prototype;
+        window.FontFace = TF;
+      }
       /*}TPK_RT*/
 
       // Worker 支持仅在站点 JS 用到时由打包器保留（否则剥离）
