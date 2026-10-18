@@ -44,7 +44,7 @@ export async function costRows(files) {
   return (await chainPrices()).map((p) => (p.error ? { chain: p.chain.key, error: p.error } : chainCost(p.chain, est, { gasPriceGwei: p.gasPriceGwei, nativeUsd: priceOf(p.chain.key) })));
 }
 
-export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], error: '', big: null, stages: [], cur: 0, res: null, showArt: false, tcHint: false, showAll: false });
+export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], error: '', big: null, stages: [], cur: 0, res: null, showArt: false, showAll: false });
 /** 上链产物的说明（入口 / 共享引导脚本 / 文本档案 / 存储档案 / 延后档案）；首屏档案内嵌进入口时在入口上注明 */
 export function artifactDesc(o, outputs, x) {
   if (o.group !== 'loader') return (o.lazy ? x.grp[o.group === 'text' ? 'lazyText' : 'lazyStored'] : x.grp[o.group]) || o.group;
@@ -144,7 +144,7 @@ export function wbController(comp) {
       try {
         const r = await packWeb(w.files, { keep: w.keep, onProgress: upd });
         const res = { ...r, packedRows: null };
-        set({ phase: 'result', res, tcHint: false });
+        set({ phase: 'result', res });
         window.__tapepackE2E = { ok: true, report: r.report };
         costRows(r.outputs).then((rows) => { if (get().res === res) set({ res: { ...res, packedRows: rows } }); }, () => {});
         requestAnimationFrame(() => document.getElementById('wb-result')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
@@ -154,13 +154,6 @@ export function wbController(comp) {
       }
     },
     download: () => { const w = get(); if (w.res) saveAs(zipName(w), outputsToZip(w.res.outputs, w.res.report), 'application/zip'); },
-    // TapeCode 没有跨站导入入口（只有「导入 zip 或文件…」）：先下载 zip 再打开它，用户在那边选这个 zip
-    toTapeCode: () => {
-      const w = get(); if (!w.res) return;
-      saveAs(zipName(w), outputsToZip(w.res.outputs, w.res.report), 'application/zip');
-      window.open('https://tapecode.ai/', '_blank', 'noopener');
-      set({ tcHint: true });
-    },
     downloadFile: (o) => () => saveAs(o.path, o.bytes),
   };
 }
@@ -251,7 +244,6 @@ export function wbVals(comp, x, act) {
     v.wbChainSave = raw && packed ? fmtUsd(save('bnb')) : '…';
     v.wbOtherSave = raw && packed ? ['xlayer', 'base'].map((k) => CHAIN_NAMES[k] + ' ' + fmtUsd(save(k))).join(' · ') : x.costPending;
     v.wbArtifacts = w.res.outputs.map((o) => ({ path: o.path, size: fmtBytes(o.bytes.length), dl: act.downloadFile(o), desc: artifactDesc(o, w.res.outputs, x) }));
-    v.wbTcHint = w.tcHint ? x.tcHint(zipName(w)) : '';
     v.wbShowArt = w.showArt;
     v.wbArtLabel = x.artifacts(w.res.outputs.length) + (w.showArt ? ' ▴' : ' ▾');
   }

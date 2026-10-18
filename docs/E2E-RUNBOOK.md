@@ -18,7 +18,7 @@
 
 ## 方式二：交给 TapeCode 上传
 
-网页版「交给 TapeCode」：下载 `<站点名>-tapepack.zip`（根目录即全部上链文件，报告在 `.tapepack/` 不会上链）并打开 tapecode.ai，在首页「导入 zip 或文件…」导入后上传。约定见 [TAPECODE.md](TAPECODE.md)。
+网页版点「下载 zip」：得到 `<站点名>-tapepack.zip`（根目录即全部上链文件，报告在 `.tapepack/` 不会上链），打开 tapecode.ai，在首页「导入 zip 或文件…」导入后上传。约定见 [TAPECODE.md](TAPECODE.md)。
 
 ## 方式三：命令行 + 钱包签名页（每笔由主钱包签）
 
