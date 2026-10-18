@@ -330,7 +330,6 @@ a{color:#111111}a:hover{color:#F04D12}
           <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 28px">
             <label class="tp-cta tp-file" style="min-height: 54px; padding: 0 28px; border: 1.5px solid #111111; border-radius: 2px; background: #F04D12; color: #111111; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .1em">{{x.chooseDir}}<input type="file" webkitdirectory multiple onChange="{{wbPickDir}}" aria-label="{{x.chooseDir}}"></label>
             <label class="tp-line tp-file" style="min-height: 54px; padding: 0 28px; border: 1.5px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 13px; letter-spacing: .1em">{{x.chooseZip}}<input type="file" accept=".zip,application/zip" onChange="{{wbPickZip}}" aria-label="{{x.chooseZip}}"></label>
-            <button type="button" onClick="{{wbDemo}}" class="tp-line" style="min-height: 54px; padding: 0 28px; border: 1.5px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 13px; letter-spacing: .1em">{{x.trySample}}</button>
           </div>
           <p style="margin: 24px 0 0; font-family: var(--mono); font-size: 11px; line-height: 1.8; color: #6B6A66">{{x.dropNote}}</p>
           <sc-if value="{{wbError}}">
