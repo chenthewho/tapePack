@@ -164,7 +164,7 @@ export async function pack(siteDir, outDir, opts = {}) {
   // single 模式：档案已内嵌进 loader，不再作为独立文件产出（部署只需一个 index.html）
   const deliverables = opts.single ? outputs.filter((o) => o.group === 'loader') : outputs;
   // 增量保留的旧卷（keep）链上已有：手里有字节的照写（便于下次以本目录为基准），没有的只记进清单
-  for (const o of deliverables) if (o.bytes) fs.writeFileSync(path.join(outDir, o.path), o.bytes);
+  for (const o of deliverables) if (o.bytes) { fs.mkdirSync(path.dirname(path.join(outDir, o.path)), { recursive: true }); fs.writeFileSync(path.join(outDir, o.path), o.bytes); } // 子目录页面的入口（docs/a.html）
   const kept = deliverables.filter((o) => o.keep).map((o) => o.path);
 
   const report = buildReport(rawFiles, files, deliverables.filter((o) => !o.keep), stages, opts, pruned, splits);

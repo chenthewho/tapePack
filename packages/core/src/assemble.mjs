@@ -177,13 +177,16 @@ export function embedVolumes(outputs, groups, opts = {}) {
   };
 }
 
-export const TEXT_EXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'xml', 'map', 'webmanifest', 'csv']);
+// 进 gzip 卷的扩展名：文本类，以及压缩率高的二进制 wasm（esbuild.wasm 14MB → gzip 3.8MB；
+// 原样存储时链上多付约 3 倍费用、打开时多读约 3 倍数据）
+export const TEXT_EXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'xml', 'map', 'webmanifest', 'csv', 'wasm']);
 
-/** 内层结构分组的产物描述；真正编码见 tpk.mjs 的 encodeTpk / encodeTpkGzip */
+/** 内层结构分组的产物描述；真正编码见 tpk.mjs 的 encodeTpk / encodeTpkGzip。分片按原文件扩展名归组 */
 export function splitGroups(files) {
   const text = [], stored = [];
   for (const f of files) {
-    const ext = f.path.slice(f.path.lastIndexOf('.') + 1).toLowerCase();
+    const name = f.path.replace(/\.tpkpart\d+$/, '');
+    const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
     (TEXT_EXT.has(ext) ? text : stored).push(f);
   }
   return { text, stored };

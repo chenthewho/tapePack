@@ -18,14 +18,46 @@
   // 再引用共享的 tpk-loader.js。有扩展名的路径不走 fallback（SPEC §6），所以每页都得真实存在。
   var R = window.TPK || null;
 
-  // 加载中：0.3 秒后淡入（快速加载时不闪），细线里一小段从左往右扫；减少动态效果时静止。
+  // 加载中（所有用 TapePack 打包的站点都会显示，保持中性）：屏幕居中的环形转圈 + 进度条 + 已读取大小；
+  // 0.3 秒后淡入（快速加载时不闪）。读链大小未知时进度条来回扫，知道总大小后按实际进度填充；减少动态效果时静止。
   // 样式放在 loader 里（多页站点共用一份），页面入口只留文字；渲染完成或失败时与 #tpk-loading 一起移除
   var css = document.createElement('style');
   css.id = 'tpk-css';
-  css.textContent = '#tpk-loading{font:15px/1.7 -apple-system,sans-serif;color:#555;padding:32px 16px;animation:tpkf .4s .3s both}' +
-    '#tpk-loading i{display:block;width:120px;height:2px;margin-top:12px;background:linear-gradient(90deg,#e5e5e5 40%,#555 50%,#e5e5e5 60%) 0/300%;animation:tpks 1.4s infinite}' +
-    '@keyframes tpkf{from{opacity:0}}@keyframes tpks{from{background-position:100%}}@media (prefers-reduced-motion:reduce){#tpk-loading i{animation:none}}';
+  css.textContent = '#tpk-loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;' +
+    'font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#666;background:#fff;animation:tpkf .4s .3s both}' +
+    '#tpk-loading::before{content:"";width:40px;height:40px;border-radius:50%;border:3px solid #ececec;border-top-color:#666;animation:tpkr .9s linear infinite}' +
+    '#tpk-loading i{position:relative;display:block;width:180px;height:3px;border-radius:3px;background:#ececec;overflow:hidden}' +
+    '#tpk-loading i::after{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--p,30%);border-radius:3px;background:#666;transition:width .3s}' +
+    '#tpk-loading:not([style*="--p"]) i::after{animation:tpks 1.4s ease-in-out infinite}' +
+    '#tpk-loading::after{content:attr(data-p);min-height:1.6em;font:12px/1.6 ui-monospace,Menlo,monospace;color:#999}' +
+    '@keyframes tpkf{from{opacity:0}}@keyframes tpkr{to{transform:rotate(360deg)}}@keyframes tpks{from{transform:translateX(-100%)}to{transform:translateX(600%)}}' +
+    '@media (prefers-reduced-motion:reduce){#tpk-loading::before,#tpk-loading i::after{animation:none}}';
   document.head.appendChild(css);
+
+  // 读取进度：已到字节 / 已知总字节（外壳给出 content-length 时才显示百分比）
+  var PB = { got: 0, tot: 0, unknown: false };
+  function prog() {
+    var d = document.getElementById('tpk-loading');
+    if (!d) return;
+    var mb = function (b) { return (b / 1048576).toFixed(1) + ' MB'; };
+    var all = PB.tot && !PB.unknown;
+    d.setAttribute('data-p', all ? mb(PB.got) + ' / ' + mb(PB.tot) : mb(PB.got));
+    if (all) d.style.setProperty('--p', Math.min(100, (PB.got / PB.tot) * 100).toFixed(1) + '%');
+  }
+  async function readBody(r) {
+    var len = +r.headers.get('content-length') || 0;
+    if (!r.body || !r.body.getReader) { var whole = new Uint8Array(await r.arrayBuffer()); PB.got += whole.length; prog(); return whole; }
+    if (len) PB.tot += len; else PB.unknown = true;
+    var rd = r.body.getReader(), parts = [], n = 0;
+    for (;;) {
+      var x = await rd.read();
+      if (x.done) break;
+      parts.push(x.value); n += x.value.length; PB.got += x.value.length; prog();
+    }
+    var u8 = new Uint8Array(n), o = 0;
+    for (var i = 0; i < parts.length; i++) { u8.set(parts[i], o); o += parts[i].length; }
+    return u8;
+  }
 
   // —— 极小错误页（双语，风格对齐 TapeKit 生态：无表情符号）——
   function fail(msg, en) {
@@ -76,8 +108,8 @@
         return u8;
       }) : /*}TPK_EMB*/fetch((R ? R[1] : '') + g[0]).then(function (r) {
           if (!r.ok) throw new Error('fetch ' + g[0] + ' -> ' + r.status);
-          return r.arrayBuffer();
-        }).then(function (ab) { return new Uint8Array(ab); })).then(function (u8) {
+          return readBody(r);
+        })).then(function (u8) {
         // gzip 卷是 1f 8b 开头的 gzip 流，存储卷直接就是 TPK1 结构
         var gz = g[1] & 1;
         if (gz ? !(u8[0] === 0x1f && u8[1] === 0x8b) : !(u8[0] === 0x54 && u8[1] === 0x50 && u8[2] === 0x4b && u8[3] === 0x31)) throw new Error('not a tpk: ' + g[0]);

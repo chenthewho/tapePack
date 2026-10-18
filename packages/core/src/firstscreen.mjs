@@ -131,8 +131,10 @@ export function classifyLazy(files) {
 }
 
 /** 站点是否起 Worker（只看构造调用；import.meta.url 本身不碍事——Vite 预加载助手就用它） */
+// 从内存代码起的 Worker（new Worker(URL.createObjectURL(blob))，如 esbuild-wasm）不读站点文件，
+// loader 的 Worker 文件表也管不到它们，不妨碍延后；只有从站点文件起的 Worker 才算
 function spawnsWorker(files) {
-  return files.some((f) => /\.(m?js|html?)$/i.test(f.path) && /\b(?:Shared)?Worker\s*\(/.test(dec.decode(f.bytes)));
+  return files.some((f) => /\.(m?js|html?)$/i.test(f.path) && /\b(?:Shared)?Worker\s*\(\s*(?!URL\.createObjectURL\s*\()/.test(dec.decode(f.bytes)));
 }
 
 /** 有向图里处在环上的节点（Tarjan 强连通分量：大小 > 1 或带自环） */
