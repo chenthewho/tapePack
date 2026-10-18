@@ -62,3 +62,5 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 - 增量更新（分层追加）：分叉 X Layer 实测改一页只传增量卷 + 入口 3,047B（整站 67,960B），上链后读回与本地逐文件一致
 - 加载提速（2026-10-17）：首屏分卷（延后卷 + loader 挂起还没到的文件）、首屏卷内嵌（单页进 `index.html`、多页进 `tpk-base.js`），按加载策略逐站自动选（小站省钱优先、gas 节省与之前持平）；模拟读链下媒体站首屏 7.0s → 1.3s，沙盒回归 23 项通过；尚未在真实链上部署验证
 - 待办：网页版部署到 https 域名后的 WalletConnect 真机验证（见 [docs/UPLOAD.md](docs/UPLOAD.md)「待验证」）、更多真实应用 / 框架兼容、zopfli / 字体子集化
+- 待办：**切片文件支持延后加载**——TapePack 网页的压缩引擎 esbuild.wasm（14MB，gzip 后约 3.8MB）超过 7.8MB 被切片，而切片（`.tpkpart`）目前只能首屏读完（`firstscreen.mjs` 排除切片、loader 在渲染前拼回），所以链上版首屏要读约 5.6MB。需要：loader 在延后卷到齐后再拼回切片文件、fetch 等待拼好的文件；`firstscreen.mjs` 允许只经运行时 fetch 取用的 wasm 进延后卷。完成后首屏约 1MB，压缩引擎在页面出来后后台读取、点「压缩」时才等它
+- 待办：流水线写入的两道保险——续传前先等上一轮在途交易清空（避免抢 nonce）、流水线出错后自动续传改逐笔发送；随后用小站点在 X Layer 真实上传一次验证（节点是否接受 nonce 跳号、实际速度）
