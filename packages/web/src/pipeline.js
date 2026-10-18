@@ -1,7 +1,7 @@
 // 浏览器端压缩管线：与 CLI（core/optimize+pack）同一套逻辑——
 //   文件集 → L1 优化（esbuild-wasm + 纯文本压缩）→ 分组装配（assemble.mjs 共用）
 //   → tpk 编码（CompressionStream gzip）→ loader 渲染 → 报告
-// 图片优化在浏览器端 v1 不做（sharp 是原生模块；squoosh 系 wasm 后续接入），进存储组原样保留。
+// 图片优化用 wasm 编码器（images.js：PNG 无损重压；JPEG 有损需用户勾选），CLI 那边是 sharp。
 
 import * as esbuild from 'esbuild-wasm';
 import wasmUrl from 'esbuild-wasm/esbuild.wasm?url';
@@ -11,6 +11,7 @@ import { renderEntries, renderBootJs, splitBigFiles, splitGroups, BOOT_PATH, G_L
 import { assembleArchive } from '@tapepack/core/src/archive.mjs';
 import { strategyOptions, planLazy, strategySummary } from '@tapepack/core/src/strategy.mjs';
 import { minifyHtml, minifySvg, minifyJson } from '@tapepack/core/src/text-min.mjs';
+import { optimizeImages } from './images.js';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { estimateGasForFiles } from '@tapepack/core/src/estimate.mjs';
 import loaderTemplate from '@tapepack/core/src/loader-template.html?raw';
@@ -137,10 +138,10 @@ async function vfsBundle(entryPath, filesMap) {
 
 /**
  * 浏览器端打包。files: [{path, bytes}]，返回与 CLI pack 相同结构的产物与报告。
- * @param {{ preset?, single?, prune?, keep?: string[], onProgress?: (p: { stage: 'prune'|'code'|'image'|'archive'|'verify', status: 'run'|'done'|'skip', pct?: number, bytes?: number, detail?: object }) => void }} [opts]
- *   keep：剪枝会剔除、但用户选择保留的路径；onProgress：工作台「压缩中」各阶段进度
+ * @param {{ preset?, single?, prune?, keep?: string[], lossyImages?: boolean, onProgress?: (p: { stage: 'prune'|'code'|'image'|'archive'|'verify', status: 'run'|'done'|'skip', pct?: number, bytes?: number, detail?: object }) => void }} [opts]
+ *   keep：剪枝会剔除、但用户选择保留的路径；lossyImages：JPEG 允许有损重编码；onProgress：工作台「压缩中」各阶段进度
  */
-export async function packWeb(files, { preset = 'balanced', single = false, prune = true, keep = [], strategy = 'auto', onProgress = () => {} } = {}) {
+export async function packWeb(files, { preset = 'balanced', single = false, prune = true, keep = [], strategy = 'auto', lossyImages = false, onProgress = () => {} } = {}) {
   if (!files.some((f) => /^index\.html?$/i.test(f.path))) throw new Error('站点缺少根 index.html');
   const rawFiles = files;
   const before = files.reduce((s, f) => s + f.bytes.length, 0);
@@ -213,13 +214,19 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
     } catch { /* 保真优先：压不动的保持原样 */ }
   }
 
-  const optimized = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
-  const codeSaved = total(files) - total(optimized);
-  onProgress({ stage: 'code', status: 'done', bytes: total(optimized), detail: { saved: codeSaved, js: jsIn - jsOut } });
-  // 浏览器端没有图片编码器（sharp 只在 CLI / MCP）：图片原样保留
-  onProgress({ stage: 'image', status: 'skip' });
+  const afterCode = total([...map.values()].map((bytes) => ({ bytes })));
+  onProgress({ stage: 'code', status: 'done', bytes: afterCode, detail: { saved: total(files) - afterCode, js: jsIn - jsOut } });
 
-  // 3) 大文件分片 + 分组多卷 → loader
+  // 3) 图片：Worker 里逐张编码，只换变小的（没有图片 / 编码器加载失败都只是跳过）
+  onProgress({ stage: 'image', status: 'run', pct: 0 });
+  const img = await optimizeImages(map, { lossy: lossyImages, onProgress: (q) => onProgress({ stage: 'image', status: 'run', pct: Math.round((q.done / q.total) * 100), bytes: afterCode - q.bytes }) });
+  if (img.count) stages.push({ stage: 'image', filesIn: img.count, improved: img.improved, bytesIn: img.bytesIn, bytesOut: img.bytesOut, saved: img.bytesIn - img.bytesOut, lossy: lossyImages });
+  const optimized = [...map.entries()].map(([p, bytes]) => ({ path: p, bytes }));
+  onProgress(img.count
+    ? { stage: 'image', status: 'done', pct: 100, bytes: total(optimized), detail: { saved: img.bytesIn - img.bytesOut, count: img.count } }
+    : { stage: 'image', status: 'skip', detail: { skipped: img.skipped.length, error: img.error } });
+
+  // 4) 大文件分片 + 分组多卷 → loader
   onProgress({ stage: 'archive', status: 'run', pct: 5 });
   const { files: splitFiles, splits } = splitBigFiles(optimized);
   // loader 渲染段进档案首位（gzip 文本组）；index.html 只留引导段
@@ -237,7 +244,7 @@ export async function packWeb(files, { preset = 'balanced', single = false, prun
   const after = deliverables.reduce((s, o) => s + o.bytes.length, 0);
   onProgress({ stage: 'archive', status: 'done', pct: 100, bytes: after });
 
-  // 4) 校验：把档案解回来，逐个比对文件（站点文件 + loader 渲染段）
+  // 5) 校验：把档案解回来，逐个比对文件（站点文件 + loader 渲染段）
   onProgress({ stage: 'verify', status: 'run' });
   await verifyArchive(deliverables, embedded, splitFiles, single);
   onProgress({ stage: 'verify', status: 'done' });

@@ -10,7 +10,7 @@ DeWEB（TapeOut 生态）链上前端压缩工具：把静态站点压缩为自�
 
 ```bash
 npm install
-npm test                                   # 61/61（tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader / 增量 / 服务费 / 首屏分卷与内嵌 / 加载策略）
+npm test                                   # tpk 编解码 / 部署计划 / 分链成本 / MCP 冒烟 / 剪枝 / 分卷 / loader / 增量 / 服务费 / 首屏分卷与内嵌 / 加载策略 / JPEG 元数据
 npm run pack:fixture                       # 压缩示例站点 → test/out-fixture
 npm run sim                                # 沙盒模拟器（复用真实 TapeKit frame.html）双模式 13/13
 npm run check:sandbox                      # 沙盒回归（无头 Chrome）：13 项双模式 + 基准各站渲染 + 懒加载路由 + Worker + 延后卷（沙盒 / 真域名）
@@ -31,7 +31,7 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 
 ## 网页版：压缩 + 直接上链
 
-`packages/web`（纯静态，浏览器内完成；界面按 `design/` 设计稿实现）：拖入站点文件夹 / zip → 压缩前分析（剪枝可勾选保留）→ 分阶段压缩 → 能省多少（三链费用）→「连接钱包上传」：连接钱包（扩展 / WalletConnect 扫码）、选链与容器、交易计划、上传、完成，只传变化的文件。也可输入已在链上的站点名 / 容器地址，读回链上文件估算节省并重新上传。上链采用与 TapeCode 相同的操作员模式，主钱包只需确认两笔。详见 [docs/UPLOAD.md](docs/UPLOAD.md)。
+`packages/web`（纯静态，浏览器内完成；界面按 `design/` 设计稿实现）：拖入站点文件夹 / zip → 压缩前分析（剪枝可勾选保留；有 JPEG 时可选有损压缩）→ 分阶段压缩（含图片优化，见下）→ 能省多少（三链费用）→「连接钱包上传」：连接钱包（扩展 / WalletConnect 扫码）、选链与容器、交易计划、上传、完成，只传变化的文件。也可输入已在链上的站点名 / 容器地址，读回链上文件估算节省并重新上传。上链采用与 TapeCode 相同的操作员模式，主钱包只需确认两笔。详见 [docs/UPLOAD.md](docs/UPLOAD.md)。
 
 ## MCP（面向 TapeCode 等 AI 构建器）
 
@@ -61,6 +61,7 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 - 真实上链（2026-10-17，X Layer `tape://1.2.344.tape/`）：多页示例站点 5 个文件链上 SHA-256 与产物逐字节一致，首页与 `page2.html` 在浏览器中直接打开正常
 - 增量更新（分层追加）：分叉 X Layer 实测改一页只传增量卷 + 入口 3,047B（整站 67,960B），上链后读回与本地逐文件一致
 - 加载提速（2026-10-17）：首屏分卷（延后卷 + loader 挂起还没到的文件）、首屏卷内嵌（单页进 `index.html`、多页进 `tpk-base.js`），按加载策略逐站自动选（小站省钱优先、gas 节省与之前持平）；模拟读链下媒体站首屏 7.0s → 1.3s，沙盒回归 23 项通过；尚未在真实链上部署验证
+- 网页版图片优化（2026-10-18）：wasm 编码器在 Worker 里跑（`packages/web/src/images.js`）。PNG 用 oxipng 无损重压（像素逐个不变；真实截图 / 图标实测省 5%～29%）；JPEG 有损（mozjpeg 质量 78）需用户勾选，带拍摄方向或广色域配置文件（Display P3 / Adobe RGB）的跳过，sRGB 配置文件按三原色识别后放行（`core/src/jpeg-meta.mjs`）。不改文件名与格式。编码器只在有图片时按需下载，进延后卷，首屏卷不变（1.90MB）；真实 TapeKit 沙盒（不透明来源）里实测通过——Worker 必须是经典脚本从 blob 启动（模块 Worker 会被当成跨源拒绝），Emscripten 胶水要传 `locateFile`（blob 地址不能当 URL 基准）
 - 待办：网页版部署到 https 域名后的 WalletConnect 真机验证（见 [docs/UPLOAD.md](docs/UPLOAD.md)「待验证」）、更多真实应用 / 框架兼容、zopfli / 字体子集化
 - 切片文件 / wasm 延后加载（2026-10-17）：只经运行时 fetch 取用的 wasm、未被首屏引用的大媒体（含 >7.8MB 切片）进延后卷，且与懒加载 JS 分卷；loader 等分片所在卷到齐再拼回，fetch 原路径会等它。TapePack 网页版首屏卷 5.65MB → 1.89MB（g0 + g1），本地把 wasm 卷延迟 8 秒时页面 0.4 秒出来、点「压缩」等 wasm 到齐后完成；沙盒回归 23 项通过。尚未在真实链上部署验证
 - 流水线写入两道保险（2026-10-17）：上传 / 退款前先等临时钱包在途交易落定（`waitIdle`，超时报「还有交易在排队」、不自动重试），出过错的上传之后逐笔发送

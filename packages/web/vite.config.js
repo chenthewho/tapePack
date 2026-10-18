@@ -3,6 +3,9 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   server: { host: '127.0.0.1', port: 5173 },
+  // 图片编码 Worker 打成单个经典脚本（iife）：网页版在主线程 fetch 它的文本、从 blob 地址启动（见 src/images.js）。
+  // 不能用 ES 模块：TapeKit 沙箱是不透明来源，从 blob 地址起「模块」Worker 会被当成跨源请求拒绝，经典 Worker 可以（同 esbuild）
+  worker: { format: 'iife' },
   build: {
     target: 'es2020',
     // 超过 500 KB 的只有 WalletConnect（Reown AppKit）那一块（约 850 KB）：它是按需加载的，

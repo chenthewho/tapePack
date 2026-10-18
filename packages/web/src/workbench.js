@@ -44,7 +44,7 @@ export async function costRows(files) {
   return (await chainPrices()).map((p) => (p.error ? { chain: p.chain.key, error: p.error } : chainCost(p.chain, est, { gasPriceGwei: p.gasPriceGwei, nativeUsd: priceOf(p.chain.key) })));
 }
 
-export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], error: '', big: null, stages: [], cur: 0, res: null, showArt: false, showAll: false });
+export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], lossy: false, error: '', big: null, stages: [], cur: 0, res: null, showArt: false, showAll: false });
 /** 上链产物的说明（入口 / 共享引导脚本 / 文本档案 / 存储档案 / 延后档案）；首屏档案内嵌进入口时在入口上注明 */
 export function artifactDesc(o, outputs, x) {
   if (o.group !== 'loader') return (o.lazy ? x.grp[o.group === 'text' ? 'lazyText' : 'lazyStored'] : x.grp[o.group]) || o.group;
@@ -132,6 +132,7 @@ export function wbController(comp) {
     reset: () => set(wbInitial()),
     toggleArt: () => set({ showArt: !get().showArt }),
     toggleAll: () => set({ showAll: !get().showAll }),
+    toggleLossy: () => set({ lossy: !get().lossy }),
     async pack() {
       const w = get();
       if (!w.files) return;
@@ -142,7 +143,7 @@ export function wbController(comp) {
         set({ stages: st, ...(p.bytes != null ? { cur: p.bytes } : {}) });
       };
       try {
-        const r = await packWeb(w.files, { keep: w.keep, onProgress: upd });
+        const r = await packWeb(w.files, { keep: w.keep, lossyImages: w.lossy, onProgress: upd });
         const res = { ...r, packedRows: null };
         set({ phase: 'result', res });
         window.__tapepackE2E = { ok: true, report: r.report };
@@ -201,6 +202,10 @@ export function wbVals(comp, x, act) {
     v.wbShowAll = w.showAll;
     v.wbListMax = w.showAll ? '480px' : 'none';
     v.wbToggleAll = act.toggleAll;
+    // 有 JPEG 才给「有损」选项：PNG 总是无损优化，不用选
+    v.wbHasJpeg = w.files.some((f) => /\.jpe?g$/i.test(f.path) && !dropped.has(f.path));
+    v.wbLossy = w.lossy;
+    v.wbToggleLossy = act.toggleLossy;
     v.wbRawLine = x.rawLine(fmtGas(a.rawGas));
     v.wbRawCosts = ['bnb', 'xlayer', 'base'].map((k) => {
       const r = a.rawRows?.find((y) => y.chain === k);
@@ -214,13 +219,13 @@ export function wbVals(comp, x, act) {
       let detail = '';
       if (s.key === 'prune' && s.status === 'done') detail = s.detail?.removed ? x.pruneN(s.detail.removed) : x.pruneNone;
       if (s.key === 'code' && s.status === 'done') detail = s.detail?.saved > 0 ? '−' + fmtBytes(s.detail.saved) : x.noGain;
-      if (s.key === 'image') detail = s.status === 'skip' ? x.skip : '';
+      if (s.key === 'image') detail = s.status === 'skip' ? x.skip : s.status === 'run' ? (s.pct || 0) + '%' : s.status === 'done' ? (s.detail?.saved > 0 ? '−' + fmtBytes(s.detail.saved) : x.noGain) : '';
       if (s.key === 'archive' && s.status === 'run') detail = (s.pct || 0) + '%';
       return {
         no: '0' + (i + 1), label: labels[s.key], detail,
         mark: s.status === 'done' ? '✓' : s.status === 'skip' ? '–' : s.status === 'run' ? '' : '○',
         run: s.status === 'run', notRun: s.status !== 'run', dim: s.status === 'wait' || s.status === 'skip' ? '#6B6A66' : '#111111',
-        bar: s.key === 'archive' && s.status === 'run', pctW: (s.pct || 0) + '%',
+        bar: (s.key === 'archive' || s.key === 'image') && s.status === 'run', pctW: (s.pct || 0) + '%',
       };
     });
     v.wbCur = fmtBytes(w.cur);
