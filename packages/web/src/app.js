@@ -40,7 +40,11 @@ export class Component extends DCLogic {
       if (v) { const r = v.play(); if (r && r.catch) r.catch(() => {}); } // 已有 autoplay，再补一次：个别浏览器只认点击后的 play()
       const c = el.querySelector('[data-vclose]'); if (c) c.focus();
     };
-    this._onKey = (e) => { if (e.key === 'Escape' && this.state.videoOpen) this._closeVideo(); };
+    this._onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (this.state.videoOpen) this._closeVideo();
+      else if (this.state.wb.prevOpen) this._wb.closePrev();
+    };
     if (import.meta.env.DEV) window.__tpWb = this._wb; // 开发调试：自动化里直接喂文件集
     this._t0 = performance.now();
     this._titleDefs = [{ i: 1, id: 'how', label: 'HOW' }, { i: 2, id: 'try', label: 'TRY' }, { i: 3, id: 'works', label: 'WORKS' }, { i: 4, id: 'faq', label: 'FAQ' }];
@@ -210,6 +214,8 @@ export class Component extends DCLogic {
       rawLine: (g) => '不压缩直接上链 · ' + g + ' gas',
       anaHint: '没被页面引用的文件（README、source map 等）不会上链；确实需要的，勾「保留」。',
       lossyJpeg: 'JPEG 图片有损压缩', lossyJpegNote: '默认只做无损优化（PNG 无损重压）。勾选后 JPEG 以质量 78 重新编码，肉眼几乎看不出差别；带拍摄方向或色彩配置文件的照片会跳过。',
+      prevBtn: '用我站点里的图片看效果 →', prevLoading: '正在生成对比…', prevAgain: '再看一次对比 →', prevLine: (p, a, b, pct) => '以 ' + p + ' 为例：' + a + ' → ' + b + '（−' + pct + '%）', prevNone: '站点里的 JPEG 都带拍摄方向或广色域色彩信息，有损压缩会跳过它们，勾不勾结果都一样。', prevErr: '生成对比失败：',
+      prevTitle: '有损压缩效果对比', prevOrig: '原图', prevLossy: '有损压缩后', prevHint: '左右拖动分界线对比。差别通常要放大到 100% 才看得出来。', prevFull100: '放大到 100%', prevFit: '适应窗口', prevSlider: '对比分界线位置',
       packBtn: '▶ 压缩', reselect: '重新选择',
       packingTitle: '压缩中', stPrune: '剪枝', stCode: '压缩代码', stImage: '图片优化', stArchive: '生成档案', stVerify: '校验',
       pruneN: (n) => '−' + n + ' 文件', pruneNone: '无需剪枝', noGain: '已是最小', skip: '跳过', curVol: '当前体积',
@@ -361,6 +367,8 @@ export class Component extends DCLogic {
       rawLine: (g) => 'Uploaded as-is · ' + g + ' gas',
       anaHint: 'Files no page references (README, source maps…) stay off-chain. Tick “Keep” for any you need.',
       lossyJpeg: 'Lossy JPEG compression', lossyJpegNote: 'By default only lossless optimization runs (PNGs are recompressed losslessly). When ticked, JPEGs are re-encoded at quality 78, visually near-identical; photos with an orientation tag or color profile are skipped.',
+      prevBtn: 'Preview with an image from my site →', prevLoading: 'Building the comparison…', prevAgain: 'Compare again →', prevLine: (p, a, b, pct) => 'e.g. ' + p + ': ' + a + ' → ' + b + ' (−' + pct + '%)', prevNone: 'Every JPEG on your site has an orientation tag or wide-gamut color profile, so lossy compression skips them all — ticking it changes nothing.', prevErr: 'Couldn’t build the comparison: ',
+      prevTitle: 'Lossy compression, side by side', prevOrig: 'Original', prevLossy: 'Lossy', prevHint: 'Drag the divider to compare. Differences usually only show at 100% zoom.', prevFull100: 'Zoom to 100%', prevFit: 'Fit to window', prevSlider: 'Comparison divider position',
       packBtn: '▶ Compress', reselect: 'Choose again',
       packingTitle: 'Compressing', stPrune: 'Prune', stCode: 'Minify code', stImage: 'Optimize images', stArchive: 'Build archive', stVerify: 'Verify',
       pruneN: (n) => '−' + n + ' files', pruneNone: 'nothing to prune', noGain: 'already minimal', skip: 'skipped', curVol: 'Current size',

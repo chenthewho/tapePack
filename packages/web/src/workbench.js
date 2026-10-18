@@ -2,6 +2,7 @@
 // 状态放在组件的 state.wb 里；本模块只提供动作与渲染值（设计稿 design/States.html 04–06、design/Flow.html 02）。
 
 import { readZip, readFileList, readDropped, packWeb, outputsToZip } from './pipeline.js';
+import { pickJpegForPreview, previewJpeg } from './images.js';
 import { pruneUnreferenced } from '@tapepack/core/src/prune.mjs';
 import { usesWorker } from '@tapepack/core/src/assemble.mjs';
 import { estimateGasForFiles, fetchGasPriceGwei, chainCost } from '@tapepack/core/src/estimate.mjs';
@@ -44,7 +45,7 @@ export async function costRows(files) {
   return (await chainPrices()).map((p) => (p.error ? { chain: p.chain.key, error: p.error } : chainCost(p.chain, est, { gasPriceGwei: p.gasPriceGwei, nativeUsd: priceOf(p.chain.key) })));
 }
 
-export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], lossy: false, error: '', big: null, stages: [], cur: 0, res: null, showArt: false, showAll: false });
+export const wbInitial = () => ({ phase: 'idle', drag: false, name: '', files: null, ana: null, keep: [], lossy: false, prev: null, prevOpen: false, prevPct: 50, prevFull: false, error: '', big: null, stages: [], cur: 0, res: null, showArt: false, showAll: false });
 /** 上链产物的说明（入口 / 共享引导脚本 / 文本档案 / 存储档案 / 延后档案）；首屏档案内嵌进入口时在入口上注明 */
 export function artifactDesc(o, outputs, x) {
   if (o.group !== 'loader') return (o.lazy ? x.grp[o.group === 'text' ? 'lazyText' : 'lazyStored'] : x.grp[o.group]) || o.group;
@@ -78,6 +79,11 @@ const STAGES = ['prune', 'code', 'image', 'archive', 'verify'];
 export function wbController(comp) {
   const get = () => comp.state.wb;
   const set = (patch) => comp.setState({ wb: { ...get(), ...patch } });
+  // 有损效果对比用的图片地址：换站点 / 重新选择时释放
+  const dropPrev = () => { const p = get().prev; if (p?.beforeUrl) { URL.revokeObjectURL(p.beforeUrl); URL.revokeObjectURL(p.afterUrl); } };
+  let prevFocus = null;
+  // 对比弹窗打开时把焦点移到关闭按钮（只建一次：ref 换了函数才会重跑）
+  const prevRef = (el) => { if (el) el.querySelector('[data-pclose]')?.focus(); };
 
   async function accept(name, files) {
     if (!files.length) return set({ phase: 'idle', drag: false, error: 'empty' });
@@ -97,7 +103,8 @@ export function wbController(comp) {
       rawGas: estimateGasForFiles(files.map((f) => ({ path: f.path, bytes: f.bytes }))).gasTotal,
       rawRows: null,
     };
-    set({ phase: 'analyzed', drag: false, error: '', big: null, name, files, ana, keep: [], res: null, showAll: false });
+    dropPrev();
+    set({ phase: 'analyzed', drag: false, error: '', big: null, name, files, ana, keep: [], res: null, showAll: false, lossy: false, prev: null, prevOpen: false });
     // 费用查询走公共 RPC，不阻塞后续操作；失败只显示 —
     costRows(files).then((rows) => { if (get().files === files) set({ ana: { ...get().ana, rawRows: rows } }); }, () => {});
   }
@@ -129,15 +136,50 @@ export function wbController(comp) {
       return { name: 'tapepack-demo', files };
     }),
     toggleKeep: (path) => () => { const k = new Set(get().keep); k.has(path) ? k.delete(path) : k.add(path); set({ keep: [...k] }); },
-    reset: () => set(wbInitial()),
+    reset: () => { dropPrev(); set(wbInitial()); },
     toggleArt: () => set({ showArt: !get().showArt }),
     toggleAll: () => set({ showAll: !get().showAll }),
     toggleLossy: () => set({ lossy: !get().lossy }),
+    // 有损效果对比：用站点里最大的一张可处理 JPEG，按打包时同样的参数重编码，原图 / 压缩后并排拖动对比
+    async previewLossy() {
+      const w = get();
+      prevFocus = document.activeElement;
+      if (w.prev?.phase === 'done') return set({ prevOpen: true });
+      if (w.prev?.phase === 'loading') return;
+      const dropped = new Set(w.ana.dropped.filter((d) => !w.keep.includes(d.path)).map((d) => d.path));
+      const f = pickJpegForPreview(w.files.filter((x) => !dropped.has(x.path)));
+      if (!f) return set({ prev: { phase: 'none' } });
+      set({ prev: { phase: 'loading', path: f.path } });
+      try {
+        const out = await previewJpeg(f.bytes);
+        if (get().files !== w.files) return; // 期间换了站点
+        const url = (b) => URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
+        set({ prev: { phase: 'done', path: f.path, before: f.bytes.length, after: out.length, beforeUrl: url(f.bytes), afterUrl: url(out) }, prevOpen: true, prevPct: 50, prevFull: false });
+      } catch (e) {
+        if (get().files === w.files) set({ prev: { phase: 'error', path: f.path, err: String(e.message || e) } });
+      }
+    },
+    closePrev: () => {
+      set({ prevOpen: false });
+      const f = prevFocus; prevFocus = null;
+      if (f && f.focus) setTimeout(() => { try { f.focus(); } catch (err) {} }, 0);
+    },
+    prevSlide: (e) => set({ prevPct: Number(e.target.value) }),
+    // 切到 100% 时分界线回到中间、滚到画面中央，否则分界线和把手可能都在可视区外
+    prevToggleFull: () => {
+      const full = !get().prevFull;
+      set({ prevFull: full, prevPct: 50 });
+      if (full) requestAnimationFrame(() => {
+        const el = document.querySelector('[data-pscroll]');
+        if (el) { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2; el.scrollTop = (el.scrollHeight - el.clientHeight) / 2; }
+      });
+    },
+    prevRef,
     async pack() {
       const w = get();
       if (!w.files) return;
       const stages = STAGES.map((key) => ({ key, status: 'wait', pct: 0, detail: null }));
-      set({ phase: 'packing', stages, cur: w.ana.bytes, error: '' });
+      set({ phase: 'packing', stages, cur: w.ana.bytes, error: '', prevOpen: false });
       const upd = (p) => {
         const st = get().stages.map((s) => (s.key === p.stage ? { ...s, status: p.status, pct: p.pct ?? s.pct, detail: p.detail ?? s.detail } : s));
         set({ stages: st, ...(p.bytes != null ? { cur: p.bytes } : {}) });
@@ -206,6 +248,32 @@ export function wbVals(comp, x, act) {
     v.wbHasJpeg = w.files.some((f) => /\.jpe?g$/i.test(f.path) && !dropped.has(f.path));
     v.wbLossy = w.lossy;
     v.wbToggleLossy = act.toggleLossy;
+    const p = w.prev, prevPct = p?.phase === 'done' ? Math.round((1 - p.after / p.before) * 100) : 0;
+    v.wbPrevBtn = p?.phase === 'loading' ? x.prevLoading : p?.phase === 'done' ? x.prevAgain : x.prevBtn;
+    v.wbPrevCan = p?.phase !== 'none';
+    v.wbPrevBusy = p?.phase === 'loading';
+    v.wbPreview = act.previewLossy;
+    v.wbPrevLine = p?.phase === 'done' ? x.prevLine(p.path, fmtBytes(p.before), fmtBytes(p.after), prevPct)
+      : p?.phase === 'none' ? x.prevNone : p?.phase === 'error' ? x.prevErr + p.err : '';
+    v.wbPrevOpen = !!(w.prevOpen && p?.phase === 'done');
+    if (v.wbPrevOpen) {
+      v.wbPrevPath = p.path;
+      v.wbPrevBeforeUrl = p.beforeUrl;
+      v.wbPrevAfterUrl = p.afterUrl;
+      v.wbPrevBefore = x.prevOrig + ' · ' + fmtBytes(p.before);
+      v.wbPrevAfter = x.prevLossy + ' · ' + fmtBytes(p.after) + ' · −' + prevPct + '%';
+      v.wbPrevPct = String(w.prevPct);
+      v.wbPrevLeft = w.prevPct + '%';
+      v.wbPrevClip = 'inset(0 ' + (100 - w.prevPct) + '% 0 0)'; // 原图只露出分界线左边
+      // 适应窗口：宽高都不超出可视区（整张图可见）；100%：原始像素，可滚动
+      v.wbPrevImgMax = w.prevFull ? 'none' : '100%';
+      v.wbPrevImgMaxH = w.prevFull ? 'none' : 'min(62vh, 680px)';
+      v.wbPrevFullLabel = w.prevFull ? x.prevFit : x.prevFull100;
+    }
+    v.wbClosePrev = act.closePrev;
+    v.wbPrevSlide = act.prevSlide;
+    v.wbPrevToggleFull = act.prevToggleFull;
+    v.wbPrevRef = act.prevRef;
     v.wbRawLine = x.rawLine(fmtGas(a.rawGas));
     v.wbRawCosts = ['bnb', 'xlayer', 'base'].map((k) => {
       const r = a.rawRows?.find((y) => y.chain === k);

@@ -390,6 +390,8 @@ a{color:#111111}a:hover{color:#F04D12}
               <div>
                 <label style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: #111111; cursor: pointer"><input type="checkbox" checked="{{wbLossy}}" onChange="{{wbToggleLossy}}" style="width: 16px; height: 16px; margin: 0; accent-color: #111111">{{x.lossyJpeg}}</label>
                 <p style="margin: 6px 0 0 24px; font-size: 12px; line-height: 1.6; color: #6B6A66">{{x.lossyJpegNote}}</p>
+                <sc-if value="{{wbPrevCan}}"><button type="button" onClick="{{wbPreview}}" aria-haspopup="dialog" disabled="{{wbPrevBusy}}" style="margin: 8px 0 0 24px; padding: 4px 0; border: 0; background: transparent; font-family: var(--mono); font-size: 12px; color: #111111; text-decoration: underline; text-underline-offset: 3px; cursor: pointer">{{wbPrevBtn}}</button></sc-if>
+                <sc-if value="{{wbPrevLine}}"><p style="margin: 4px 0 0 24px; font-family: var(--mono); font-size: 11px; line-height: 1.6; color: #5F5E5A; overflow-wrap: anywhere">{{wbPrevLine}}</p></sc-if>
               </div>
             </sc-if>
             <sc-if value="{{wbPackErr}}"><div role="alert" style="padding: 10px 12px; border: 1.5px solid #111111; background: #F7F6F3; font-size: 13px; overflow-wrap: anywhere">{{wbPackErr}}</div></sc-if>
@@ -957,6 +959,40 @@ a{color:#111111}a:hover{color:#F04D12}
         </div>
       </sc-if>
       <div style="height: 20px"></div>
+    </div>
+  </div>
+</sc-if>
+
+<!-- 有损压缩效果对比弹窗（同上放在最后）：原图叠在压缩后上面，只露出分界线左边；整张图上铺一个透明滑块，拖哪都行，键盘也能调 -->
+<sc-if value="{{wbPrevOpen}}" hint-placeholder-val="{{ false }}">
+  <div ref="{{wbPrevRef}}" style="position: fixed; inset: 0; z-index: 105; display: flex; align-items: center; justify-content: center; padding: 16px">
+    <button type="button" aria-label="{{x.close}}" tabindex="-1" onClick="{{wbClosePrev}}" style="position: absolute; inset: 0; border: 0; background: rgba(17,17,17,.82); cursor: default"></button>
+    <div role="dialog" aria-modal="true" aria-label="{{x.prevTitle}}" class="tp-pop" style="position: relative; width: min(100%, 1120px); background: #EFEEEA; border: 1.5px solid #111111; box-shadow: 0 14px 0 -4px #111111">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 12px 18px; border-bottom: 1.5px solid #111111">
+        <div style="min-width: 0">
+          <h3 style="margin: 0; font-size: 20px; font-weight: 900">{{x.prevTitle}}</h3>
+          <p style="margin: 2px 0 0; font-family: var(--mono); font-size: 11px; color: #5F5E5A; overflow-wrap: anywhere">{{wbPrevPath}}</p>
+        </div>
+        <button type="button" data-pclose aria-label="{{x.close}}" onClick="{{wbClosePrev}}" style="flex-shrink: 0; width: 40px; height: 40px; border: 1.5px solid #111111; border-radius: 50%; background: transparent; font-family: var(--mono); font-size: 16px">×</button>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 8px 12px; background: #111111; font-family: var(--mono); font-size: 11px; line-height: 1.5">
+        <span style="color: #EFEEEA">← {{wbPrevBefore}}</span>
+        <span style="color: #F04D12; text-align: right">{{wbPrevAfter}} →</span>
+      </div>
+      <div data-pscroll style="max-height: min(62vh, 680px); overflow: auto; background: #1B1B1A; text-align: center">
+        <div style="position: relative; display: inline-block; vertical-align: top; line-height: 0; text-align: left">
+          <img dc-src="{{wbPrevAfterUrl}}" alt="{{x.prevLossy}}" draggable="false" style="display: block; width: auto; max-width: {{wbPrevImgMax}}; max-height: {{wbPrevImgMaxH}}">
+          <img dc-src="{{wbPrevBeforeUrl}}" alt="{{x.prevOrig}}" draggable="false" style="position: absolute; left: 0; top: 0; display: block; width: 100%; height: 100%; clip-path: {{wbPrevClip}}">
+          <div aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: {{wbPrevLeft}}; width: 2px; margin-left: -1px; background: #F04D12; pointer-events: none">
+            <span style="position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: #F04D12; border: 2px solid #111111; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 12px; line-height: 1; color: #111111">⇆</span>
+          </div>
+          <input type="range" min="0" max="100" value="{{wbPrevPct}}" onChange="{{wbPrevSlide}}" aria-label="{{x.prevSlider}}" style="position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize">
+        </div>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 18px">
+        <span style="font-size: 13px; line-height: 1.6; color: #5F5E5A">{{x.prevHint}}</span>
+        <button type="button" onClick="{{wbPrevToggleFull}}" class="tp-line" style="min-height: 40px; padding: 0 18px; border: 1.5px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 12px; letter-spacing: .06em">{{wbPrevFullLabel}}</button>
+      </div>
     </div>
   </div>
 </sc-if>

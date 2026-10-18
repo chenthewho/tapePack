@@ -25,9 +25,9 @@ async function compile(url) {
   return WebAssembly.compile(await r.arrayBuffer());
 }
 
-async function startWorker(withJpeg) {
+async function startWorker({ png = true, jpeg = false } = {}) {
   const [oxipng, jpegDec, jpegEnc, w] = await Promise.all([
-    compile(oxipngWasm), withJpeg ? compile(jpegDecWasm) : null, withJpeg ? compile(jpegEncWasm) : null,
+    png ? compile(oxipngWasm) : null, jpeg ? compile(jpegDecWasm) : null, jpeg ? compile(jpegEncWasm) : null,
     import.meta.env.DEV
       ? new Worker(workerUrl, { type: 'module' }) // 开发服务器上 Worker 脚本带 import，blob 地址解析不了
       : fetch(workerUrl).then((r) => { if (!r.ok) throw new Error('图片编码器加载失败（HTTP ' + r.status + '）'); return r.text(); })
@@ -68,7 +68,7 @@ export async function optimizeImages(map, { lossy = false, onProgress = () => {}
   }
   if (!jobs.length) return res;
   let w;
-  try { w = await startWorker(jobs.some((j) => j.t === 'jpeg')); }
+  try { w = await startWorker({ png: jobs.some((j) => j.t === 'png'), jpeg: jobs.some((j) => j.t === 'jpeg') }); }
   catch (e) { return { ...res, error: String(e.message || e) }; }
   try {
     for (const [k, j] of jobs.entries()) {
@@ -81,4 +81,24 @@ export async function optimizeImages(map, { lossy = false, onProgress = () => {}
     }
   } finally { w.stop(); }
   return res;
+}
+
+/** 有损效果预览用哪张：站点里能处理（没有拍摄方向 / 广色域信息、不超大）的最大一张 JPEG；没有则 null */
+export function pickJpegForPreview(files) {
+  let best = null;
+  for (const f of files) {
+    if (!/\.jpe?g$/i.test(f.path) || f.bytes.length > MAX_BYTES || jpegKeepsMeta(f.bytes)) continue;
+    if (!best || f.bytes.length > best.bytes.length) best = f;
+  }
+  return best;
+}
+
+/** 按打包时同样的参数（mozjpeg 质量 78）重编码一张 JPEG，给用户看有损效果 */
+export async function previewJpeg(bytes) {
+  const w = await startWorker({ png: false, jpeg: true });
+  try {
+    const r = await w.run({ t: 'jpeg', bytes, quality: JPEG_QUALITY });
+    if (!r.bytes) throw new Error(r.error || '编码失败');
+    return r.bytes;
+  } finally { w.stop(); }
 }
