@@ -5,6 +5,7 @@ import { wbInitial, wbController, wbVals, guardWindowDrop } from './workbench.js
 import { adInitial, adController, adVals } from './addr.js';
 import { dpInitial, dpController, dpVals } from './deploy.js';
 import { refreshPrices, onPrices } from './prices.js';
+import { track, msBucket } from './meter.js';
 
 // tape:// 把页面放在没有 allow-forms 的沙箱 iframe 里，<form> 提交会被浏览器拦下：输入框改用回车键触发
 const onEnter = (f) => (e) => { if (e.key === 'Enter' && !e.isComposing) f(e); };
@@ -28,7 +29,7 @@ export class Component extends DCLogic {
     };
     // 演示视频弹窗：打开时记住焦点、关闭后还回去；Esc 关闭；移出 DOM 时浏览器自动停止播放。
     // 这几个函数只建一次：ref 换了函数才会重跑，滚动等重渲染不会反复抢焦点
-    this._openVideo = () => { this._vFocus = document.activeElement; this.setState({ videoOpen: true, walletMenu: false }); };
+    this._openVideo = () => { track('demo_video'); this._vFocus = document.activeElement; this.setState({ videoOpen: true, walletMenu: false }); };
     this._closeVideo = () => {
       this.setState({ videoOpen: false });
       const f = this._vFocus; this._vFocus = null;
@@ -128,7 +129,7 @@ export class Component extends DCLogic {
         ['TapePack 收费吗？怎么收？', '压缩、分析、下载 zip 全部免费。只有用「连接钱包上传」时收服务费：按这次上传帮你省下的链上费用的 20% 收取，封顶 $2，节省不到 $0.10 免费；增量更新按那次更新的节省额单独计算。上传前的交易计划里会列出收费明细；服务费并在「给临时钱包充值」那一笔里，不增加签名，全部文件写完才转给收款地址，中断或停止不收。服务费只从省下的钱里收，不会让你比不用 TapePack 多花钱。'],
         ['为什么钱包里扣的钱比交易计划里的多？', '那一笔是「给临时钱包充值」，不是最终花费。临时钱包要先拿到够付全部写入的 gas，所以充值额 = 交易计划里的链上费用 × 1.3（防止上传期间 gas 价上涨）+ 服务费 + 退款转账的手续费 + 少量缓冲。上传过程中临时钱包按实际用量逐笔付 gas，全部写完后，没用完的部分会自动退回你的钱包。完成页会分开显示实际花费、其中服务费和已退回的金额。如果上传中断，余额先留着给续传用，不想继续可以随时点「退回余额」。'],
         ['上传中断了怎么办？续传会多收钱吗？', '不用从头来。上传中断时，已经写上链的部分会保留，临时钱包里的余额和写入授权也都留着：页面会先自动续传两次，仍不成功就点「继续上传」，从断点接着写（写了一半的文件从中断的那一块继续），不需要再充值或授权。不想继续了，点「退回余额」把剩余的钱退回你的钱包；直接关掉页面也不会丢：下次打开页面时顶部会提醒，可一键退回到当初付款的钱包；超过 2 小时没再用，会在下次打开页面时自动退回。收费方面：已写入部分花掉的链上 gas 不会退，但续传时也不会再付第二次；服务费只在全部文件写完后收一次，中断、停止不收，续传完成也不会重复收。授权 2 小时后失效，超过时间再继续需要重新确认一次授权；余额不够时会请你补一次。'],
-        ['我的文件会传到你们的服务器吗？', '不会。压缩全部在你的浏览器里完成。TapePack 本身就整站部署在 DeWEB 上：每一个文件都存在链上，任何人都能按站点名逐字节读出、核对 SHA-256，每次更新都是一笔可追溯的链上交易。没有后端服务器，也就没有接收文件的地方——没有黑盒，透明可审查。'],
+        ['我的文件会传到你们的服务器吗？', '不会。压缩全部在你的浏览器里完成。TapePack 本身就整站部署在 DeWEB 上：每一个文件都存在链上，任何人都能按站点名逐字节读出、核对 SHA-256，每次更新都是一笔可追溯的链上交易。没有后端服务器，也就没有接收文件的地方——没有黑盒，透明可审查。页面只会向 tapemeter.meowoo.site 发送匿名的使用统计（走到了哪一步、在什么浏览器环境里），不含文件、钱包地址和交易，不用 cookie；浏览器开启「请勿跟踪」（DNT / GPC）时不发送。'],
         ['省多少是怎么算的？', '费用由两部分组成：数据大小（每字节约 216 gas）和文件数量（每个文件约 7.7 万 gas 的固定开销）。TapePack 压缩体积、合并小文件，两部分一起降。gas 是链上的计费单位，按当时的 gas 价格和币价折算成钱，以实际交易为准。'],
         ['已经在链上的站点能用吗？', '能。输入站点地址读取链上文件，压缩后只重传变化的部分。'],
         ['网站要经常更新迭代，用 TapePack 还划算吗？', '划算，而且越常更新越明显。第一次上传后，再选同一个容器上传会自动比对链上内容，只把这次变化的文件压成一个很小的增量包追加上链，没变的部分原样留在链上、不再重传——实测多页示例站改一个页面，只需上传约 3.5 KB（整站约 68 KB）。不用 TapePack 时，Vite、React 等构建工具每次发布都会生成新文件名，往往要重传一大批文件、每个文件都单独付一笔交易费；用 TapePack，这些变化合并压缩后只需寥寥几笔交易。比对链上内容时只读文字类的小文件，图片等大文件靠索引判断，不用整站下载，准备更新也快。旧版本累积的过期内容超过一半、或增量包超过 8 个时，会自动整体重新打包一次，保持打开速度。每次更新的服务费都按那一次的节省额单独计算；改动很小、没省到钱时不收。'],
@@ -281,7 +282,7 @@ export class Component extends DCLogic {
         ['Does TapePack charge? How?', 'Compression, analysis and zip download are free. Only “Connect wallet & upload” has a service fee: 20% of the on-chain fees this upload saves you, capped at $2 and free if you save under $0.10; incremental updates are charged separately on that update’s savings. The plan shows a full fee breakdown before you upload. The fee is part of the “fund temporary wallet” confirmation (no extra signature) and is only sent after every file is written — nothing is charged if the upload is interrupted or stopped. The fee only ever comes out of what you save.'],
         ['Why did my wallet send more than the plan shows?', 'That transaction funds the temporary wallet — it isn’t the final cost. The temporary wallet needs enough to pay gas for every write up front, so it’s funded with the plan’s on-chain fees × 1.3 (in case gas prices rise during the upload) + the service fee + the fee for the refund transfer + a small buffer. During the upload it pays the actual gas of each write, and once everything is written, whatever is left is returned to your wallet automatically. The done page shows what you actually spent, the service fee and the amount returned. If the upload is interrupted, the balance is kept for resuming; you can “Return balance” any time.'],
         ['What if the upload is interrupted? Does resuming cost more?', 'You don’t start over. Everything already written stays on-chain, and the temporary wallet keeps its balance and write access: the page first resumes automatically twice; if it still fails, click “Continue upload” to pick up where it stopped (a half-written file continues from the chunk where it stopped) — no new funding or authorization. If you don’t want to continue, “Return balance” sends what’s left back to your wallet; closing the page loses nothing either — the next visit shows a reminder at the top with one-click return to the wallet that paid; if unused for over 2 hours, it’s returned automatically the next time you open the page. Costs: gas spent on what was already written isn’t refunded, but you never pay for it twice; the service fee is charged once, only after every file is written — nothing on interruption or stop, and no double charge after resuming. Authorization expires after 2 hours, so continuing later needs one more authorization; if the balance runs short you’ll be asked to top up once.'],
-        ['Are my files sent to your servers?', 'No. Everything is compressed in your browser. TapePack itself is deployed entirely on DeWEB: every file lives on-chain, anyone can read it byte for byte by site name and check its SHA-256, and every update is a traceable on-chain transaction. There is no backend server, so there is nowhere for your files to go — no black box, fully transparent and auditable.'],
+        ['Are my files sent to your servers?', 'No. Everything is compressed in your browser. TapePack itself is deployed entirely on DeWEB: every file lives on-chain, anyone can read it byte for byte by site name and check its SHA-256, and every update is a traceable on-chain transaction. There is no backend server, so there is nowhere for your files to go — no black box, fully transparent and auditable. The page only sends anonymous usage statistics to tapemeter.meowoo.site (which step was reached, in what browser environment) — no files, wallet addresses or transactions, and no cookies; nothing is sent when Do Not Track (DNT / GPC) is on.'],
         ['How are the savings calculated?', 'Fees have two parts: data size (≈216 gas per byte) and file count (≈77,000 gas fixed cost per file). TapePack shrinks the data and merges small files, cutting both. Gas is the chain’s billing unit, converted to money at the current gas price and token price; actual transactions may vary.'],
         ['Does it work for sites already on-chain?', 'Yes. Enter the site address to read its on-chain files; after compression, only the parts that changed are re-uploaded.'],
         ['My site changes often — is TapePack still worth it?', 'Yes, and the more often you update, the more it pays off. After the first upload, uploading to the same container again compares against what’s on-chain and appends only this update’s changed files as one small compressed delta; everything unchanged stays on-chain and isn’t re-uploaded — changing one page of the multi-page sample site uploads about 3.5 KB (the whole site is about 68 KB). Without TapePack, build tools like Vite and React produce new file names on every release, so you often re-upload a batch of files and pay a separate transaction for each; with TapePack those changes are merged and compressed into just a few transactions. Preparing an update is quick too: only small text files are read back from the chain, while images and other large files are checked by index instead of downloading the whole site. When outdated content from old versions exceeds half, or there are more than 8 deltas, the site is automatically repacked once to keep it fast to open. Each update’s service fee is based on that update’s own savings; tiny changes that save nothing are free.'],
@@ -403,6 +404,7 @@ export class Component extends DCLogic {
     return { zh, en };
   }
   componentDidMount() {
+    track('load_ready', { t: msBucket(performance.now()) });
     guardWindowDrop();
     window.addEventListener('keydown', this._onKey);
     this._dp.mount();
@@ -681,7 +683,7 @@ export class Component extends DCLogic {
       openVideo: this._openVideo,
       closeVideo: this._closeVideo,
       videoRef: this._videoRef,
-      openWallet: () => this.setState({ walletOpen: true, walletMenu: false, walletErr: '' }),
+      openWallet: () => { track('wallet_open', { from: 'header', connected: 0 }); this.setState({ walletOpen: true, walletMenu: false, walletErr: '' }); },
       closeWallet: () => this.setState({ walletOpen: false, wallet: s.wallet === 'connecting' ? null : s.wallet }),
       toggleWalletMenu: () => this.setState({ walletMenu: !s.walletMenu }),
       disconnect: dp.disconnect,

@@ -8,6 +8,7 @@ import { usesWorker } from '@tapepack/core/src/assemble.mjs';
 import { estimateGasForFiles, fetchGasPriceGwei, chainCost } from '@tapepack/core/src/estimate.mjs';
 import { CHAINS } from '@tapepack/core/src/chains.mjs';
 import { refreshPrices, priceOf } from './prices.js';
+import { track, reasonOf, msBucket } from './meter.js';
 
 // 输入上限 64 MB：浏览器内处理（文件、esbuild、档案同时在内存里），与 CLI readSite 默认一致。
 // 32 MB 是 TapeKit 预览查看器的整站预读上限（loadSite 默认 32 MB / 2,000 文件），按上链产物算：
@@ -86,14 +87,15 @@ export function wbController(comp) {
   const prevRef = (el) => { if (el) el.querySelector('[data-pclose]')?.focus(); };
 
   async function accept(name, files) {
-    if (!files.length) return set({ phase: 'idle', drag: false, error: 'empty' });
+    const no = (error, patch) => { track('pick_fail', { reason: error }); return set({ phase: 'idle', drag: false, error, ...patch }); };
+    if (!files.length) return no('empty');
     const bytes = files.reduce((s, f) => s + f.bytes.length, 0);
     if (bytes > SITE_CAP) {
       const big = files.slice().sort((a, b) => b.bytes.length - a.bytes.length).slice(0, 5).map((f) => ({ path: f.path, size: fmtBytes(f.bytes.length) }));
-      return set({ phase: 'idle', drag: false, error: 'tooBig', big: { size: fmtBytes(bytes), list: big } });
+      return no('tooBig', { big: { size: fmtBytes(bytes), list: big } });
     }
-    if (files.some((f) => f.path.endsWith('.tpk')) || files.some((f) => f.path === 'tpack-manifest.json')) return set({ phase: 'idle', drag: false, error: 'packed' });
-    if (!files.some((f) => /^index\.html?$/i.test(f.path))) return set({ phase: 'idle', drag: false, error: 'noIndex' });
+    if (files.some((f) => f.path.endsWith('.tpk')) || files.some((f) => f.path === 'tpack-manifest.json')) return no('packed');
+    if (!files.some((f) => /^index\.html?$/i.test(f.path))) return no('noIndex');
     const pr = pruneUnreferenced(files);
     const ana = {
       count: files.length, bytes,
@@ -105,6 +107,7 @@ export function wbController(comp) {
     };
     dropPrev();
     set({ phase: 'analyzed', drag: false, error: '', big: null, name, files, ana, keep: [], res: null, showAll: false, lossy: false, prev: null, prevOpen: false });
+    track('pick_ok', { multi: ana.multi ? 1 : 0, worker: ana.worker ? 1 : 0 });
     // 费用查询走公共 RPC，不阻塞后续操作；失败只显示 —
     costRows(files).then((rows) => { if (get().files === files) set({ ana: { ...get().ana, rawRows: rows } }); }, () => {});
   }
@@ -112,18 +115,20 @@ export function wbController(comp) {
   async function run(fn) {
     set({ phase: 'reading', error: '' });
     try { const { name, files } = await fn(); await accept(name, files); }
-    catch (e) { set({ phase: 'idle', error: 'read', errMsg: String(e.message || e) }); window.__tapepackE2E = { ok: false, error: String(e.message || e) }; }
+    catch (e) { track('pick_fail', { reason: 'read', msg: reasonOf(e) }); set({ phase: 'idle', error: 'read', errMsg: String(e.message || e) }); window.__tapepackE2E = { ok: false, error: String(e.message || e) }; }
   }
 
   return {
-    pickZip: (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) run(async () => ({ name: f.name.replace(/\.zip$/i, ''), files: readZip(await f.arrayBuffer()) })); },
+    pickZip: (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { track('pick_files', { via: 'zip' }); run(async () => ({ name: f.name.replace(/\.zip$/i, ''), files: readZip(await f.arrayBuffer()) })); } },
     pickDir: (e) => {
       const list = [...(e.target.files || [])]; e.target.value = '';
-      if (list.length) run(async () => ({ name: String(list[0].webkitRelativePath || 'site').split('/')[0] || 'site', files: await readFileList(list) }));
+      if (!list.length) return;
+      track('pick_files', { via: 'dir' });
+      run(async () => ({ name: String(list[0].webkitRelativePath || 'site').split('/')[0] || 'site', files: await readFileList(list) }));
     },
     dragOver: (e) => { e.preventDefault(); if (!get().drag && (get().phase === 'idle')) set({ drag: true }); },
     dragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) set({ drag: false }); },
-    drop: (e) => { e.preventDefault(); const dt = e.dataTransfer; set({ drag: false }); run(() => readDropped(dt)); },
+    drop: (e) => { e.preventDefault(); const dt = e.dataTransfer; set({ drag: false }); track('pick_files', { via: 'drop' }); run(() => readDropped(dt)); },
     run,
     demo: () => run(async () => {
       const paths = ['index.html', 'page2.html', 'css/site.css', 'css/base.css', 'js/app.js', 'js/lib/util.js', 'js/lib/lazy.js', 'js/big-data.js', 'data.json', 'img/logo.svg', 'img/pixel.png', 'img/blob.bin'];
@@ -180,6 +185,8 @@ export function wbController(comp) {
       if (!w.files) return;
       const stages = STAGES.map((key) => ({ key, status: 'wait', pct: 0, detail: null }));
       set({ phase: 'packing', stages, cur: w.ana.bytes, error: '', prevOpen: false });
+      track('pack_start', { lossy: w.lossy ? 1 : 0 });
+      const t0 = performance.now();
       const upd = (p) => {
         const st = get().stages.map((s) => (s.key === p.stage ? { ...s, status: p.status, pct: p.pct ?? s.pct, detail: p.detail ?? s.detail } : s));
         set({ stages: st, ...(p.bytes != null ? { cur: p.bytes } : {}) });
@@ -188,10 +195,12 @@ export function wbController(comp) {
         const r = await packWeb(w.files, { keep: w.keep, lossyImages: w.lossy, onProgress: upd });
         const res = { ...r, packedRows: null };
         set({ phase: 'result', res });
+        track('pack_ok', { t: msBucket(performance.now() - t0) });
         window.__tapepackE2E = { ok: true, report: r.report };
         costRows(r.outputs).then((rows) => { if (get().res === res) set({ res: { ...res, packedRows: rows } }); }, () => {});
         requestAnimationFrame(() => document.getElementById('wb-result')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
       } catch (e) {
+        track('pack_fail', { reason: reasonOf(e) });
         set({ phase: 'analyzed', error: 'pack', errMsg: String(e.message || e) });
         window.__tapepackE2E = { ok: false, error: String(e.message || e) };
       }

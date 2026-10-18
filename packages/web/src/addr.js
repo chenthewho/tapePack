@@ -6,6 +6,7 @@ import { chainContext, chainKeyOf, resolveContainer, siteState, readSiteFile } f
 import { CHAINS } from '@tapepack/core/src/chains.mjs';
 import { packWeb, outputsToZip } from './pipeline.js';
 import { costRows, fmtBytes, fmtUsd, SITE_CAP, saveAs, artifactDesc, zipNameOf, strategyText } from './workbench.js';
+import { track } from './meter.js';
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const READERS = 4; // 并发读文件数（每个文件内部的分段读取另有并发）
@@ -73,6 +74,7 @@ export function adController(comp) {
       // 已经是 TapePack 站点：不必再压缩，引导去上传新版本（自动增量）
       if (paths.some((p) => p.endsWith('.tpk'))) {
         set({ phase: 'tape', tape: { files: paths.length, bytes: total } });
+        track('check_tape', { chain: ctx.key });
         return;
       }
       if (total > SITE_CAP) throw fail('tooBig', fmtBytes(total));
@@ -108,16 +110,18 @@ export function adController(comp) {
       const a = pick(raw), b = pick(packed);
       const res = { ...r, files, chainKey: ctx.key, usd: a && b ? a.totalUsd - b.totalUsd : null };
       set({ phase: 'done', res, showDetail: false });
+      track('check_ok', { chain: ctx.key });
       comp._onAddrResult?.();
     } catch (e) {
       if (job.id !== id) return;
       const kind = e.kind || (e.rpc ? 'notFound' : 'rpc');
       set({ phase: 'error', err: { kind, msg: kind === 'rpc' ? String(e.message || e).slice(0, 140) : e.message } });
+      track('check_fail', { reason: kind });
     }
   }
 
   return {
-    start: (e) => { e?.preventDefault?.(); if (!String(comp.state.addr).trim()) return set({ phase: 'error', err: { kind: 'invalid' } }); run(false); },
+    start: (e) => { e?.preventDefault?.(); if (!String(comp.state.addr).trim()) return set({ phase: 'error', err: { kind: 'invalid' } }); track('check_site'); run(false); },
     stop: () => { if (job) job.stop = true; },
     resume: () => { if (job) run(true); },
     switchRpc: () => { if (job) { set({ shift: get().shift + 1 }); run('rpc'); } },

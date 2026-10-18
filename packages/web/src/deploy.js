@@ -16,6 +16,7 @@ import { keys } from './keystore.js';
 import { assembleIncremental } from './pipeline.js';
 import { watchInjected, connectInjected, connectWalletConnect, restoreWalletConnect, wcProjectId } from './wallet.js';
 import { fmtBytes, fmtUsd } from './workbench.js';
+import { track, reasonOf, usdBucket } from './meter.js';
 
 export const DP_CHAINS = ['bnb', 'xlayer', 'base'];
 const short = (a) => a.slice(0, 6) + '…' + a.slice(-4);
@@ -83,14 +84,31 @@ export function dpController(comp) {
     const w = S.list[i];
     if (!w) return;
     comp.setState({ wallet: 'connecting', walletIdx: i, walletErr: '' });
-    try { onConnected(await connectInjected(w)); }
-    catch (e) { comp.setState({ wallet: null, walletErr: String(e.shortMessage || e.message || e) }); }
+    track('wallet_pick', { kind: 'injected', name: w.name });
+    let conn;
+    try { conn = await connectInjected(w); }
+    catch (e) {
+      track('wallet_fail', { kind: 'injected', name: w.name, reason: reasonOf(e) });
+      comp.setState({ wallet: null, walletErr: String(e.shortMessage || e.message || e) });
+      return;
+    }
+    track('wallet_ok', { kind: 'injected', name: w.name });
+    onConnected(conn);
   }
   async function connectWC() {
-    if (!wcProjectId()) { comp.setState({ walletErr: 'nowc' }); return; }
+    track('wallet_pick', { kind: 'wc' });
+    if (!wcProjectId()) { track('wallet_fail', { kind: 'wc', reason: 'no-project-id' }); comp.setState({ walletErr: 'nowc' }); return; }
     comp.setState({ wallet: 'connecting', walletIdx: -2, walletErr: '' });
-    try { onConnected(await connectWalletConnect()); }
-    catch (e) { comp.setState({ wallet: null, walletErr: e.message === '已取消连接' ? '' : String(e.message || e) }); }
+    let conn;
+    try { conn = await connectWalletConnect(); }
+    catch (e) {
+      const cancelled = e.message === '已取消连接';
+      track('wallet_fail', { kind: 'wc', reason: cancelled ? 'cancelled' : reasonOf(e) });
+      comp.setState({ wallet: null, walletErr: cancelled ? '' : String(e.message || e) });
+      return;
+    }
+    track('wallet_ok', { kind: 'wc', name: conn.name });
+    onConnected(conn);
   }
   async function disconnect() {
     if (S.busy) return;
@@ -105,11 +123,14 @@ export function dpController(comp) {
   function goStep(n) {
     set({ step: n });
     if (n === 1) { scan(); checkRecover(); }
-    if (n === 2) makePlan();
+    if (n === 2) makePlan(true);
   }
   /** 打开部署面板。project：{ name, outputs, prepared, report, rawFiles, fixed?: { chainKey, container, name } } */
   function open(project) {
     if (S.busy) { document.getElementById('deploy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    track('wallet_open', { from: project.fixed ? 'check' : 'pack', connected: S.conn ? 1 : 0 });
+    // 已经连着钱包（之前连过 / 恢复了 WalletConnect）时补一条，漏斗按顺序匹配，否则这些会话会停在 wallet_open
+    if (S.conn) track('wallet_ok', { kind: S.conn.kind, name: S.conn.name, already: 1 });
     S.project = project; S.plan = null; S.serial = false; S.acc = { funded: 0n, txs: 0 }; // 多轮（自动续传 / 继续上传）累计
     const fixed = project.fixed || null;
     const chain = fixed?.chainKey || get().chain;
@@ -187,7 +208,8 @@ export function dpController(comp) {
   }
 
   // —— 交易计划 ——
-  async function makePlan() {
+  /** report：用户主动进入「交易计划」这一步时才记埋点（续传、切换选项时的重算不记） */
+  async function makePlan(report = false) {
     S.plan = null;
     const box = get().boxes.find((b) => b.container === get().box);
     if (!S.project || !box?.opened || !S.conn) { set({ plan: null }); return; }
@@ -219,8 +241,17 @@ export function dpController(comp) {
       if (plan.svc && !priceIsLive(ctx.key)) plan.svc = { ...plan.svc, feeWei: 0n, feeUsd: 0, free: true, capped: false, waived: true };
       S.plan = plan;
       set({ planBusy: false, planMsg: '', plan: viewOf(plan, ctx) });
+      if (report) {
+        track(plan.calls.length ? 'plan_shown' : 'plan_same', {
+          chain: ctx.key, mode: inc?.mode || 'full', cost: usdBucket(usdOf(ctx.key, plan.costWei)),
+          fee: plan.svc ? (plan.svc.waived ? 'waived' : usdBucket(plan.svc.feeUsd)) : '0',
+        });
+      }
     } catch (e) {
-      if (seq === S.planSeq) set({ planBusy: false, planMsg: '', planErr: String(e.shortMessage || e.message || e) });
+      if (seq === S.planSeq) {
+        set({ planBusy: false, planMsg: '', planErr: String(e.shortMessage || e.message || e) });
+        if (report) track('plan_fail', { chain: ctx.key, reason: reasonOf(e) });
+      }
     }
   }
   /** 计划 → 可渲染的摘要（按文件合并分块） */
@@ -264,6 +295,7 @@ export function dpController(comp) {
       if (getAddress(plan.svc.to) !== getAddress(FEE_TO[ctx.key]) || plan.svc.feeWei > capWei) { set({ planErr: 'feeCheck' }); return; }
     }
     S.busy = true; S.abort = new AbortController();
+    track(auto ? 'upload_retry' : 'upload_start', { chain: ctx.key });
     // 签名进度：主钱包两笔（按需）+ 每个文件一行；tx 行在事件里逐个点亮
     const rows = [
       { id: 'fund', kind: 'fund', status: 'wait', hash: '' },
@@ -314,6 +346,8 @@ export function dpController(comp) {
       const spentWei = fundedAll > res.refunded ? fundedAll - res.refunded : 0n;
       const spentUsd = usdOf(ctx.key, spentWei);
       const paid = res.feePaid > 0n;
+      const stopped = !!S.abort?.signal.aborted && res.uploaded.length < plan.todo.length;
+      track(stopped ? 'upload_stop' : 'upload_ok', { chain: ctx.key, fee: paid ? 1 : 0, verified: res.verified.every((v) => v.ok) ? 1 : 0 });
       set({
         step: res.uploaded.length || !plan.todo.length ? 4 : 3,
         done: {
@@ -328,7 +362,7 @@ export function dpController(comp) {
           verified: res.verified.length ? res.verified.every((v) => v.ok) : null,
           bad: res.verified.filter((v) => !v.ok).map((v) => v.path),
           refunded: res.refunded ? fmtNative(res.refunded) + ' ' + ctx.currency : '',
-          stopped: !!S.abort?.signal.aborted && res.uploaded.length < plan.todo.length,
+          stopped,
         },
       });
     } catch (e) {
@@ -339,6 +373,7 @@ export function dpController(comp) {
       const rejected = e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /reject|denied|cancel/i.test(msg);
       const r0 = get().run;
       const cur = r0.rows.find((x) => x.status === 'sign' || x.status === 'run');
+      track('upload_fail', { chain: ctx.key, stage: cur?.kind || 'start', reason: rejected ? 'rejected' : busy ? 'busy' : reasonOf(e) });
       set({ run: { ...r0, status: 'error', err: rejected ? 'rejected' : busy ? 'busy' : msg, failed: cur?.id || '', rows: r0.rows.map((x) => (x === cur ? { ...x, status: 'fail' } : x)) } });
       // 节点抖动等临时错误：自动从断点继续（最多 2 次；余额与授权都还在，不需要任何确认）。钱包拒签不自动重试
       if (!rejected && !busy && (S.autoRetries || 0) < 2) {

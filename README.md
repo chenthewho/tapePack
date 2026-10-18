@@ -33,6 +33,10 @@ node packages/core/src/cli.mjs plan <产物目录> --container 0x...      # 全�
 
 `packages/web`（纯静态，浏览器内完成；界面按 `design/` 设计稿实现）：拖入站点文件夹 / zip → 压缩前分析（剪枝可勾选保留；有 JPEG 时可选有损压缩）→ 分阶段压缩（含图片优化，见下）→ 能省多少（三链费用）→「连接钱包上传」：连接钱包（扩展 / WalletConnect 扫码）、选链与容器、交易计划、上传、完成，只传变化的文件。也可输入已在链上的站点名 / 容器地址，读回链上文件估算节省并重新上传。上链采用与 TapeCode 相同的操作员模式，主钱包只需确认两笔。详见 [docs/UPLOAD.md](docs/UPLOAD.md)。
 
+### 使用统计（TapeMeter）
+
+网页版内置 [TapeMeter](https://github.com/chenthewho/TapeMater) 埋点（`packages/web/src/meter.js`，SDK 在 `src/vendor/tapemeter.js`，随站点打包上链），用来看付费漏斗卡在哪一步、在什么外壳环境里：只发事件名和分类属性（不含文件、钱包地址、交易），没有 cookie 和持久访客 ID，浏览器开启 DNT / GPC 时不发；数据发到 `https://tapemeter.meowoo.site`。`vite dev` 和 `?e2e=1` 默认不上报，本地调试在 `packages/web/.env.local` 写 `VITE_TM_ENDPOINT=http://127.0.0.1:8787/e`。事件清单见 TapeMeter 的 `docs/PROPOSAL.md` §9。
+
 ## MCP（面向 TapeCode 等 AI 构建器）
 
 ```json
