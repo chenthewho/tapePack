@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { INTERFACES as I, chainContext, OPERATOR_TTL, memoryKeyStore } from '../packages/core/src/onchain.mjs';
+import { INTERFACES as I, chainContext, OPERATOR_TTL, memoryKeyStore, waitIdle, refundOperator, OPERATOR_BUSY } from '../packages/core/src/onchain.mjs';
 import { SELECTORS } from '../packages/core/src/deploy-plan.mjs';
 
 // 选择器以主网合约字节码 / 实测调用为准（2026-10-17 X Layer、BNB、Base 核对）
@@ -36,4 +36,22 @@ test('临时钥匙存取按链隔离', () => {
   k.save(196, '0xaa'); k.save(56, '0xbb');
   assert.equal(k.load(196), '0xaa'); k.clear(196);
   assert.equal(k.load(196), null); assert.equal(k.load(56), '0xbb');
+});
+
+// 只模拟 nonce 查询：latest 每查一次 +1，直到追上 pending
+const nonceCtx = (latest, pending, step = 1) => ({
+  rpc: { call: async (m, [, tag]) => { assert.equal(m, 'eth_getTransactionCount'); if (tag === 'pending') return '0x' + pending.toString(16); const n = latest; latest = Math.min(pending, latest + step); return '0x' + n.toString(16); } },
+});
+
+test('waitIdle：没有排队交易立即返回；有排队等到落定；一直卡住按超时返回 false', async () => {
+  assert.equal(await waitIdle(nonceCtx(5, 5), '0x1', { pollMs: 1 }), true);
+  assert.equal(await waitIdle(nonceCtx(2, 5), '0x1', { pollMs: 1 }), true);
+  assert.equal(await waitIdle(nonceCtx(2, 5, 0), '0x1', { pollMs: 1, timeoutMs: 20 }), false);
+});
+
+test('refundOperator：临时钱包还有交易在排队时不退款、不删钥匙，报 OPERATOR_BUSY', async () => {
+  const keys = memoryKeyStore();
+  keys.save(196, '0x' + '11'.repeat(32));
+  await assert.rejects(refundOperator({ ctx: { chainId: 196, ...nonceCtx(2, 5, 0) }, keys, to: '0x' + '22'.repeat(20), idleMs: 20 }), (e) => e.code === OPERATOR_BUSY);
+  assert.ok(await keys.load(196));
 });

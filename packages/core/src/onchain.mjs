@@ -438,6 +438,23 @@ export function memoryKeyStore() {
   return { load: (chainId) => m.get(chainId) || null, save: (chainId, pk) => m.set(chainId, pk), clear: (chainId) => m.delete(chainId) };
 }
 
+/**
+ * 等某地址在节点里没有排队交易（已上链 nonce 追上 pending nonce）。续传 / 退款前调用：上一轮流水线
+ * 出错时可能还有交易在途，按 pending 取 nonce 会与它们抢号（替换掉、或被拒），进度与余额对不上。
+ * @returns {Promise<boolean>} 超时仍有排队交易时返回 false
+ */
+export async function waitIdle(ctx, address, { timeoutMs = 90_000, pollMs = 1500, signal } = {}) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const [done, pend] = await Promise.all(['latest', 'pending'].map((t) => ctx.rpc.call('eth_getTransactionCount', [address, t]).then((n) => BigInt(n))));
+    if (done >= pend) return true;
+    if (Date.now() >= end || signal?.aborted) return false;
+    await sleep(pollMs);
+  }
+}
+export const OPERATOR_BUSY = 'OPERATOR_BUSY';
+const busyError = (address) => Object.assign(new Error('临时钱包 ' + address + ' 还有交易在排队，等它们上链后再继续'), { code: OPERATOR_BUSY });
+
 /** 主钱包：确认连在目标链上，必要时请求切链/加链 */
 export async function ensureWalletChain(ctx, eip1193) {
   const want = hex(ctx.chainId);
@@ -484,6 +501,8 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
   let pk = await keys.load(ctx.chainId);
   if (!pk) { pk = Wallet.createRandom().privateKey; await keys.save(ctx.chainId, pk); }
   const op = new Wallet(pk);
+  // 上一轮还有交易在途（流水线出错后马上续传）：先等它们落定，再充值 / 取 nonce，避免抢号
+  if (!(await waitIdle(ctx, op.address, { signal }))) throw busyError(op.address);
   const gasPrice = await gasPriceOf(ctx);
   const result = { operator: op.address, txs: [], funded: 0n, refunded: 0n, uploaded: [], completed: false, feePaid: 0n, feeHash: '' };
   let failed = false;
@@ -623,10 +642,12 @@ export async function uploadWithOperator({ ctx, wallet, holder, plan, keys, onEv
 }
 
 /** 把临时钱包余额退回主钱包并删除钥匙；也用于找回上次中断留下的余额 */
-export async function refundOperator({ ctx, keys, to, onEvent = () => {} }) {
+export async function refundOperator({ ctx, keys, to, onEvent = () => {}, idleMs = 90_000 }) {
   const pk = await keys.load(ctx.chainId);
   if (!pk) return { refunded: 0n, cleared: true };
   const op = new Wallet(pk);
+  // 有交易在途时余额还没扣完，按它算的退款额会让在途交易或退款本身失败
+  if (!(await waitIdle(ctx, op.address, { timeoutMs: idleMs }))) throw busyError(op.address);
   const gasPrice = await gasPriceOf(ctx);
   const bal = BigInt(await ctx.rpc.call('eth_getBalance', [op.address, 'latest']));
   const gasLimit = await transferGas(ctx, op.address, to);

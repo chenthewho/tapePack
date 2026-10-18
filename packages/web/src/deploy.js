@@ -7,7 +7,7 @@
 import { getAddress } from 'ethers';
 import {
   chainContext, listContainers, resolveContainer, planUpload, uploadWithOperator,
-  refundOperator, operatorStatus, fetchBase, OPERATOR_TTL,
+  refundOperator, operatorStatus, fetchBase, OPERATOR_TTL, OPERATOR_BUSY,
 } from '@tapepack/core/src/onchain.mjs';
 import { chainByKey } from '@tapepack/core/src/chains.mjs';
 import { refreshPrices, priceOf, priceIsLive } from './prices.js';
@@ -110,7 +110,7 @@ export function dpController(comp) {
   /** 打开部署面板。project：{ name, outputs, prepared, report, rawFiles, fixed?: { chainKey, container, name } } */
   function open(project) {
     if (S.busy) { document.getElementById('deploy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-    S.project = project; S.plan = null; S.acc = { funded: 0n, txs: 0 }; // 多轮（自动续传 / 继续上传）累计
+    S.project = project; S.plan = null; S.serial = false; S.acc = { funded: 0n, txs: 0 }; // 多轮（自动续传 / 继续上传）累计
     const fixed = project.fixed || null;
     const chain = fixed?.chainKey || get().chain;
     if (chain !== S.ctx.key) S.ctx = ctxOf(chain);
@@ -281,6 +281,7 @@ export function dpController(comp) {
         ctx, wallet: S.conn.provider, holder: S.conn.account, plan, keys, signal: S.abort.signal,
         fee: plan.svc && plan.svc.feeWei > 0n ? { to: plan.svc.to, wei: plan.svc.feeWei } : null,
         refundOnError: false, // 出错不退款：余额与授权留给「继续上传」，主钱包不用再确认
+        window: S.serial ? 1 : 8, // 出过错的上传之后逐笔发送：流水线本身可能就是出错原因（节点不收跳号等）
         onEvent: (e) => {
           if (e.t === 'operator:fund') upd('fund', { status: 'sign', amount: fmtNative(e.amount) + ' ' + ctx.currency });
           else if (e.t === 'operator:funded') upd('fund', { status: 'done', hash: e.hash });
@@ -309,6 +310,7 @@ export function dpController(comp) {
       S.acc = S.acc || { funded: 0n, txs: 0 };
       const fundedAll = S.acc.funded + res.funded, txsAll = S.acc.txs + res.txs.length;
       S.acc = { funded: 0n, txs: 0 }; // 完成后清零，下次上传重新计
+      S.serial = false;
       const spentWei = fundedAll > res.refunded ? fundedAll - res.refunded : 0n;
       const spentUsd = usdOf(ctx.key, spentWei);
       const paid = res.feePaid > 0n;
@@ -332,12 +334,14 @@ export function dpController(comp) {
     } catch (e) {
       if (e?.uploadResult) { S.acc = S.acc || { funded: 0n, txs: 0 }; S.acc.funded += e.uploadResult.funded; S.acc.txs += e.uploadResult.txs.length; }
       const msg = String(e.shortMessage || e.message || e);
+      const busy = e?.code === OPERATOR_BUSY;
+      if (!busy) S.serial = true;
       const rejected = e?.code === 4001 || e?.code === 'ACTION_REJECTED' || /reject|denied|cancel/i.test(msg);
       const r0 = get().run;
       const cur = r0.rows.find((x) => x.status === 'sign' || x.status === 'run');
-      set({ run: { ...r0, status: 'error', err: rejected ? 'rejected' : msg, failed: cur?.id || '', rows: r0.rows.map((x) => (x === cur ? { ...x, status: 'fail' } : x)) } });
+      set({ run: { ...r0, status: 'error', err: rejected ? 'rejected' : busy ? 'busy' : msg, failed: cur?.id || '', rows: r0.rows.map((x) => (x === cur ? { ...x, status: 'fail' } : x)) } });
       // 节点抖动等临时错误：自动从断点继续（最多 2 次；余额与授权都还在，不需要任何确认）。钱包拒签不自动重试
-      if (!rejected && (S.autoRetries || 0) < 2) {
+      if (!rejected && !busy && (S.autoRetries || 0) < 2) {
         S.autoRetries = (S.autoRetries || 0) + 1;
         set({ run: { ...get().run, auto: S.autoRetries } });
         setTimeout(() => retry(true), 3000);
@@ -573,7 +577,7 @@ export function dpVals(comp, x, act) {
     v.dpRunDot = r.status === 'error' ? '#6B6A66' : r.status === 'done' ? '#111111' : '#F04D12';
     v.dpRunning = r.status === 'run';
     v.dpRunErr = r.status === 'error';
-    v.dpRunErrText = r.err === 'rejected' ? x.rejected : x.runFail + r.err;
+    v.dpRunErrText = r.err === 'rejected' ? x.rejected : r.err === 'busy' ? x.opBusy : x.runFail + r.err;
     v.dpRunAuto = r.status === 'error' && r.auto ? x.autoRetrying(r.auto) : ''; // 等待自动续传
     v.dpRunKeep = d.recover ? x.runKeep : x.runKeepNoBal;
     v.dpHasBal = !!d.recover;
