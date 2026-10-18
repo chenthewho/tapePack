@@ -244,8 +244,10 @@ export function wbVals(comp, x, act) {
     v.wbShowAll = w.showAll;
     v.wbListMax = w.showAll ? '480px' : 'none';
     v.wbToggleAll = act.toggleAll;
-    // 有 JPEG 才给「有损」选项：PNG 总是无损优化，不用选
+    // 有 JPEG 才给「有损」选项：PNG 总是无损优化，不用选——但要写出来，不然用户以为图片没人管
     v.wbHasJpeg = w.files.some((f) => /\.jpe?g$/i.test(f.path) && !dropped.has(f.path));
+    const nPng = w.files.filter((f) => /\.png$/i.test(f.path) && !dropped.has(f.path)).length;
+    v.wbPngLine = nPng ? x.pngAuto(nPng) : '';
     v.wbLossy = w.lossy;
     v.wbToggleLossy = act.toggleLossy;
     const p = w.prev, prevPct = p?.phase === 'done' ? Math.round((1 - p.after / p.before) * 100) : 0;
