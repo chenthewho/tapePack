@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- TapePack 应用图标（设计稿 design/AppIcon.html 深色款，仅卡带标志） -->
+  <defs><linearGradient id="t" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="66" y2="0"><stop offset="0" stop-color="#111111"/><stop offset="1" stop-color="#F04D12"/></linearGradient></defs>
+  <rect width="512" height="512" rx="112" fill="#111111"/>
+  <g transform="translate(76 141.6) scale(3.6)">
+    <rect width="100" height="64" rx="10" fill="#EFEEEA"/>
+    <rect x="10" y="9" width="80" height="7" rx="1" fill="#F04D12"/>
+    <circle cx="70" cy="40" r="14.2" fill="none" stroke="#111111" stroke-width="1.6"/>
+    <path d="M30 53.7 C46 53.7 54 33.8 70 33.8" fill="none" stroke="url(#t)" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="30" cy="40" r="15" fill="#111111"/>
+    <circle cx="30" cy="40" r="4" fill="#EFEEEA"/>
+    <circle cx="70" cy="40" r="7.5" fill="#F04D12"/>
+    <circle cx="70" cy="40" r="4" fill="#EFEEEA"/>
+  </g>
+</svg>

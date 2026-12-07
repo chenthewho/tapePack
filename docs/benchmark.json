@@ -1,0 +1,1342 @@
+[
+  {
+    "site": "landing",
+    "input": {
+      "files": 14,
+      "bytes": 12166
+    },
+    "pruned": {
+      "count": 3,
+      "bytes": 5121,
+      "files": [
+        "README.md",
+        "design/draft.txt",
+        "img/unused-hero.svg"
+      ]
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 239
+      },
+      {
+        "stage": "css",
+        "saved": 947
+      },
+      {
+        "stage": "svg",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 12
+      }
+    ],
+    "output": {
+      "files": 5,
+      "bytes": 11051,
+      "ratio": 0.9084,
+      "savedPct": 9.2,
+      "filesList": [
+        {
+          "path": "tpk-loader.js",
+          "bytes": 4977,
+          "group": "loader"
+        },
+        {
+          "path": "about.html",
+          "bytes": 316,
+          "group": "loader"
+        },
+        {
+          "path": "contact.html",
+          "bytes": 318,
+          "group": "loader"
+        },
+        {
+          "path": "index.html",
+          "bytes": 321,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 5119,
+          "group": "text"
+        }
+      ],
+      "loaderBytes": 5932
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0,
+      "strategy": {
+        "mode": "auto",
+        "priority": "gas",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": false,
+          "reason": "none"
+        },
+        "embed": {
+          "on": false,
+          "reason": "cost",
+          "gas": 369144,
+          "ratio": 0.1475
+        }
+      }
+    },
+    "gasSavedPct": 25.2,
+    "ms": 92,
+    "checks": {
+      "volumesUnderLimit": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 12,
+    "grewFiles": []
+  },
+  {
+    "site": "spa",
+    "input": {
+      "files": 6,
+      "bytes": 95971
+    },
+    "pruned": {
+      "count": 1,
+      "bytes": 36,
+      "files": [
+        "README.md"
+      ]
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 17807
+      },
+      {
+        "stage": "css",
+        "saved": 1268
+      },
+      {
+        "stage": "json",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 2
+      }
+    ],
+    "output": {
+      "files": 2,
+      "bytes": 22728,
+      "ratio": 0.2368,
+      "savedPct": 76.3,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 5238,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 17490,
+          "group": "text"
+        }
+      ],
+      "loaderBytes": 5238
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0,
+      "strategy": {
+        "mode": "auto",
+        "priority": "none",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": false,
+          "reason": "none"
+        },
+        "embed": {
+          "on": false,
+          "reason": "too-big"
+        }
+      }
+    },
+    "gasSavedPct": 76.4,
+    "ms": 21,
+    "checks": {
+      "volumesUnderLimit": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 6,
+    "grewFiles": []
+  },
+  {
+    "site": "media",
+    "input": {
+      "files": 16,
+      "bytes": 1933534
+    },
+    "pruned": {
+      "count": 1,
+      "bytes": 28,
+      "files": [
+        "README.md"
+      ]
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 3
+      },
+      {
+        "stage": "image",
+        "saved": 1001092
+      }
+    ],
+    "output": {
+      "files": 2,
+      "bytes": 943554,
+      "ratio": 0.488,
+      "savedPct": 51.2,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 11977,
+          "group": "loader"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 931577,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 11977
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 931577,
+      "strategy": {
+        "mode": "auto",
+        "priority": "speed",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": true,
+          "reason": "ok",
+          "gas": 291600,
+          "ratio": 0.0014
+        },
+        "embed": {
+          "on": true,
+          "reason": "ok",
+          "gas": 265592,
+          "ratio": 0.0013
+        }
+      }
+    },
+    "gasSavedPct": 51.3,
+    "ms": 2266,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 17,
+    "grewFiles": []
+  },
+  {
+    "site": "media-lossy",
+    "input": {
+      "files": 16,
+      "bytes": 1933534
+    },
+    "pruned": {
+      "count": 1,
+      "bytes": 28,
+      "files": [
+        "README.md"
+      ]
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 3
+      },
+      {
+        "stage": "image",
+        "saved": 1142376
+      }
+    ],
+    "output": {
+      "files": 2,
+      "bytes": 802268,
+      "ratio": 0.4149,
+      "savedPct": 58.5,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 11975,
+          "group": "loader"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 790293,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 11975
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 790293,
+      "strategy": {
+        "mode": "auto",
+        "priority": "speed",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": true,
+          "reason": "ok",
+          "gas": 291600,
+          "ratio": 0.0017
+        },
+        "embed": {
+          "on": true,
+          "reason": "ok",
+          "gas": 265592,
+          "ratio": 0.0015
+        }
+      }
+    },
+    "gasSavedPct": 58.6,
+    "ms": 2848,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 17,
+    "grewFiles": []
+  },
+  {
+    "site": "tool",
+    "input": {
+      "files": 7,
+      "bytes": 9453552
+    },
+    "pruned": {
+      "count": 3,
+      "bytes": 2747,
+      "files": [
+        "README.md",
+        "assets/icon.png",
+        "design/spec.md"
+      ]
+    },
+    "splits": [
+      {
+        "path": "assets/big.wasm",
+        "bytes": 9449529,
+        "parts": 2
+      }
+    ],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 103
+      },
+      {
+        "stage": "html",
+        "saved": 2
+      }
+    ],
+    "output": {
+      "files": 3,
+      "bytes": 98621,
+      "ratio": 0.0104,
+      "savedPct": 99,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 5257,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 69602,
+          "group": "text"
+        },
+        {
+          "path": "g0b.tpk",
+          "bytes": 23762,
+          "group": "text"
+        }
+      ],
+      "loaderBytes": 5257
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g0b.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0,
+      "strategy": {
+        "mode": "auto",
+        "priority": "none",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": false,
+          "reason": "none"
+        },
+        "embed": {
+          "on": false,
+          "reason": "too-big"
+        }
+      }
+    },
+    "gasSavedPct": 99,
+    "ms": 60,
+    "checks": {
+      "volumesUnderLimit": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 6,
+    "grewFiles": []
+  },
+  {
+    "site": "docs",
+    "input": {
+      "files": 20,
+      "bytes": 100200
+    },
+    "pruned": {
+      "count": 8,
+      "bytes": 20337,
+      "files": [
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "README.md",
+        "design/copy.en.txt",
+        "design/copy.zh.txt",
+        "design/logo-old.svg",
+        "img/orphan-1.svg",
+        "img/orphan-2.svg"
+      ]
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "css",
+        "saved": 1085
+      },
+      {
+        "stage": "html",
+        "saved": 20
+      }
+    ],
+    "output": {
+      "files": 13,
+      "bytes": 14812,
+      "ratio": 0.1478,
+      "savedPct": 85.2,
+      "filesList": [
+        {
+          "path": "tpk-loader.js",
+          "bytes": 4977,
+          "group": "loader"
+        },
+        {
+          "path": "0.html",
+          "bytes": 337,
+          "group": "loader"
+        },
+        {
+          "path": "1.html",
+          "bytes": 331,
+          "group": "loader"
+        },
+        {
+          "path": "2.html",
+          "bytes": 331,
+          "group": "loader"
+        },
+        {
+          "path": "3.html",
+          "bytes": 334,
+          "group": "loader"
+        },
+        {
+          "path": "4.html",
+          "bytes": 337,
+          "group": "loader"
+        },
+        {
+          "path": "5.html",
+          "bytes": 340,
+          "group": "loader"
+        },
+        {
+          "path": "6.html",
+          "bytes": 337,
+          "group": "loader"
+        },
+        {
+          "path": "7.html",
+          "bytes": 337,
+          "group": "loader"
+        },
+        {
+          "path": "8.html",
+          "bytes": 337,
+          "group": "loader"
+        },
+        {
+          "path": "9.html",
+          "bytes": 334,
+          "group": "loader"
+        },
+        {
+          "path": "index.html",
+          "bytes": 325,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 6155,
+          "group": "text"
+        }
+      ],
+      "loaderBytes": 8657
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0,
+      "strategy": {
+        "mode": "auto",
+        "priority": "gas",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": false,
+          "reason": "none"
+        },
+        "embed": {
+          "on": false,
+          "reason": "cost",
+          "gas": 443448,
+          "ratio": 0.1118
+        }
+      }
+    },
+    "gasSavedPct": 81.9,
+    "ms": 21,
+    "checks": {
+      "volumesUnderLimit": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 13,
+    "grewFiles": []
+  },
+  {
+    "site": "vite-react",
+    "input": {
+      "files": 10,
+      "bytes": 326547
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "css",
+        "saved": 0
+      },
+      {
+        "stage": "json",
+        "saved": 1368
+      },
+      {
+        "stage": "svg",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 5
+      },
+      {
+        "stage": "image",
+        "saved": 14109
+      }
+    ],
+    "output": {
+      "files": 3,
+      "bytes": 140037,
+      "ratio": 0.4288,
+      "savedPct": 57.1,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 5264,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 87544,
+          "group": "text"
+        },
+        {
+          "path": "g1.tpk",
+          "bytes": 47229,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 5264
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0,
+      "strategy": {
+        "mode": "auto",
+        "priority": "none",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": false,
+          "reason": "no-gain"
+        },
+        "embed": {
+          "on": false,
+          "reason": "too-big"
+        }
+      }
+    },
+    "gasSavedPct": 57.4,
+    "ms": 134,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 12,
+    "grewFiles": []
+  },
+  {
+    "site": "vite-vue",
+    "input": {
+      "files": 11,
+      "bytes": 158500
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "css",
+        "saved": 0
+      },
+      {
+        "stage": "json",
+        "saved": 1368
+      },
+      {
+        "stage": "svg",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 5
+      },
+      {
+        "stage": "image",
+        "saved": 14109
+      }
+    ],
+    "output": {
+      "files": 3,
+      "bytes": 92594,
+      "ratio": 0.5842,
+      "savedPct": 41.6,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 5262,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 40103,
+          "group": "text"
+        },
+        {
+          "path": "g1.tpk",
+          "bytes": 47229,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 5262
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 0,
+      "strategy": {
+        "mode": "auto",
+        "priority": "none",
+        "costRatio": 0.05,
+        "lazy": {
+          "on": false,
+          "reason": "no-gain"
+        },
+        "embed": {
+          "on": false,
+          "reason": "too-big"
+        }
+      }
+    },
+    "gasSavedPct": 42.5,
+    "ms": 102,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 13,
+    "grewFiles": []
+  },
+  {
+    "site": "vite-react-lazy",
+    "input": {
+      "files": 10,
+      "bytes": 326547
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "css",
+        "saved": 0
+      },
+      {
+        "stage": "json",
+        "saved": 1368
+      },
+      {
+        "stage": "svg",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 5
+      },
+      {
+        "stage": "image",
+        "saved": 14109
+      }
+    ],
+    "output": {
+      "files": 5,
+      "bytes": 141990,
+      "ratio": 0.4348,
+      "savedPct": 56.5,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 5505,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 88761,
+          "group": "text"
+        },
+        {
+          "path": "g1.tpk",
+          "bytes": 5221,
+          "group": "stored"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 487,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 42016,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 5505
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 42503,
+      "strategy": {
+        "mode": "speed",
+        "priority": "speed",
+        "costRatio": null,
+        "lazy": {
+          "on": true,
+          "reason": "ok",
+          "gas": 446000,
+          "ratio": 0.0148
+        },
+        "embed": {
+          "on": false,
+          "reason": "off"
+        }
+      }
+    },
+    "gasSavedPct": 56.6,
+    "ms": 177,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 12,
+    "grewFiles": []
+  },
+  {
+    "site": "vite-vue-lazy",
+    "input": {
+      "files": 11,
+      "bytes": 158500
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 0
+      },
+      {
+        "stage": "css",
+        "saved": 0
+      },
+      {
+        "stage": "json",
+        "saved": 1368
+      },
+      {
+        "stage": "svg",
+        "saved": 0
+      },
+      {
+        "stage": "html",
+        "saved": 5
+      },
+      {
+        "stage": "image",
+        "saved": 14109
+      }
+    ],
+    "output": {
+      "files": 5,
+      "bytes": 94530,
+      "ratio": 0.5964,
+      "savedPct": 40.4,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 5503,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 40975,
+          "group": "text"
+        },
+        {
+          "path": "g1.tpk",
+          "bytes": 5221,
+          "group": "stored"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 815,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 42016,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 5503
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 42831,
+      "strategy": {
+        "mode": "speed",
+        "priority": "speed",
+        "costRatio": null,
+        "lazy": {
+          "on": true,
+          "reason": "ok",
+          "gas": 446000,
+          "ratio": 0.0227
+        },
+        "embed": {
+          "on": false,
+          "reason": "off"
+        }
+      }
+    },
+    "gasSavedPct": 40.9,
+    "ms": 97,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 13,
+    "grewFiles": []
+  },
+  {
+    "site": "lazy",
+    "input": {
+      "files": 17,
+      "bytes": 4544
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 1119
+      },
+      {
+        "stage": "css",
+        "saved": 36
+      },
+      {
+        "stage": "html",
+        "saved": 12
+      },
+      {
+        "stage": "image",
+        "saved": 0
+      }
+    ],
+    "output": {
+      "files": 5,
+      "bytes": 13712,
+      "ratio": 3.0176,
+      "savedPct": -201.8,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 5505,
+          "group": "loader"
+        },
+        {
+          "path": "g0.tpk",
+          "bytes": 7028,
+          "group": "text"
+        },
+        {
+          "path": "g1.tpk",
+          "bytes": 98,
+          "group": "stored"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 254,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 827,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 5505
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": false
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 1081,
+      "strategy": {
+        "mode": "speed",
+        "priority": "speed",
+        "costRatio": null,
+        "lazy": {
+          "on": true,
+          "reason": "ok",
+          "gas": 446000,
+          "ratio": 0.2259
+        },
+        "embed": {
+          "on": false,
+          "reason": "off"
+        }
+      }
+    },
+    "gasSavedPct": -45.9,
+    "ms": 22,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 19,
+    "grewFiles": []
+  },
+  {
+    "site": "lazy-embed",
+    "input": {
+      "files": 17,
+      "bytes": 4544
+    },
+    "pruned": {
+      "count": 0,
+      "bytes": 0,
+      "files": []
+    },
+    "splits": [],
+    "stages": [
+      {
+        "stage": "js",
+        "saved": 1119
+      },
+      {
+        "stage": "css",
+        "saved": 36
+      },
+      {
+        "stage": "html",
+        "saved": 12
+      },
+      {
+        "stage": "image",
+        "saved": 0
+      }
+    ],
+    "output": {
+      "files": 3,
+      "bytes": 16267,
+      "ratio": 3.5799,
+      "savedPct": -258,
+      "filesList": [
+        {
+          "path": "index.html",
+          "bytes": 15186,
+          "group": "loader"
+        },
+        {
+          "path": "g2.tpk",
+          "bytes": 254,
+          "group": "text"
+        },
+        {
+          "path": "g3.tpk",
+          "bytes": 827,
+          "group": "stored"
+        }
+      ],
+      "loaderBytes": 15186
+    },
+    "layout": {
+      "volumes": [
+        {
+          "path": "g0.tpk",
+          "gzip": true,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g1.tpk",
+          "gzip": false,
+          "lazy": false,
+          "embedded": true
+        },
+        {
+          "path": "g2.tpk",
+          "gzip": true,
+          "lazy": true,
+          "embedded": false
+        },
+        {
+          "path": "g3.tpk",
+          "gzip": false,
+          "lazy": true,
+          "embedded": false
+        }
+      ],
+      "lazyBytes": 1081,
+      "strategy": {
+        "mode": "speed",
+        "priority": "speed",
+        "costRatio": null,
+        "lazy": {
+          "on": true,
+          "reason": "ok",
+          "gas": 446000,
+          "ratio": 0.2259
+        },
+        "embed": {
+          "on": true,
+          "reason": "ok",
+          "gas": 359248,
+          "ratio": 0.1223
+        }
+      }
+    },
+    "gasSavedPct": -63.3,
+    "ms": 22,
+    "checks": {
+      "volumesUnderLimit": true,
+      "indexValid": true,
+      "bootPresent": true,
+      "noFileGrew": true,
+      "keptMatch": true,
+      "splitPartsAssembled": true,
+      "loaderGroups": true
+    },
+    "roundtripEntries": 19,
+    "grewFiles": []
+  }
+]

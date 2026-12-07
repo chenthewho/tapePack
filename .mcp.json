@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "tapepack": {
+      "command": "npx",
+      "args": ["-y", "@tapepack/mcp@latest"],
+      "env": { "NODE_USE_ENV_PROXY": "1" }
+    }
+  }
+}

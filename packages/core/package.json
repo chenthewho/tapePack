@@ -1,0 +1,49 @@
+{
+  "name": "@tapepack/core",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "TapePack：把静态站点压缩后部署到 DeWEB（TapeOut）链上，上链 Gas 直降——压缩、估算、增量更新、一条命令部署",
+  "license": "MIT",
+  "keywords": [
+    "tapepack",
+    "deweb",
+    "tapeout",
+    "onchain",
+    "web3",
+    "deploy",
+    "compression"
+  ],
+  "bin": {
+    "tapepack": "src/cli.mjs"
+  },
+  "main": "src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./src/*": "./src/*",
+    "./vendor/*": "./vendor/*"
+  },
+  "files": [
+    "src",
+    "vendor",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "ethers": "^6.13.0",
+    "sharp": "^0.35.5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenthewho/tapePack.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/chenthewho/tapePack#readme",
+  "bugs": {
+    "url": "https://github.com/chenthewho/tapePack/issues"
+  },
+  "author": "thewho"
+}

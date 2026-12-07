@@ -1,0 +1,43 @@
+{
+  "name": "tapepack",
+  "private": true,
+  "version": "0.2.4",
+  "type": "module",
+  "description": "TapePack —— 把静态站点压缩后部署到 DeWEB（TapeOut）链上：上链 Gas 直降，支持 BNB Smart Chain / X Layer / Base",
+  "license": "MIT",
+  "author": "thewho",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenthewho/tapePack.git"
+  },
+  "homepage": "https://1-2-344.tapekit.org/",
+  "bugs": {
+    "url": "https://github.com/chenthewho/tapePack/issues"
+  },
+  "keywords": [
+    "tapepack",
+    "deweb",
+    "tapeout",
+    "onchain",
+    "web3",
+    "deploy",
+    "compression",
+    "mcp",
+    "static-site"
+  ],
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --test test/tpk.test.mjs test/deploy-plan.test.mjs test/chains-cost.test.mjs test/mcp.test.mjs test/prune.test.mjs test/volumes.test.mjs test/loader.test.mjs test/onchain.test.mjs test/incremental.test.mjs test/fee.test.mjs test/firstscreen.test.mjs test/jpeg-meta.test.mjs test/optimize.test.mjs test/deploy-run.test.mjs",
+    "pack:fixture": "node packages/core/src/cli.mjs pack test/fixture-site test/out-fixture",
+    "pack:single": "node packages/core/src/cli.mjs pack test/fixture-site test/out-single --single",
+    "sim": "node test/shell-sim/server.mjs",
+    "check:sandbox": "npm run pack:fixture && npm run pack:single && node scripts/sandbox-check.mjs",
+    "dev:web": "npm run dev -w @tapepack/web",
+    "build:web": "npm run build -w @tapepack/web"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

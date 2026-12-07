@@ -1,0 +1,1 @@
+import{t as e}from"./index-D-sVEsc9.js";var t=`/assets/hero-BpyXer-d.png`,n=e();function r(){return(0,n.jsxs)(`main`,{className:`gallery`,children:[(0,n.jsx)(`h1`,{id:`gallery`,children:`图库`}),(0,n.jsx)(`img`,{id:`hero`,src:t,alt:`hero`})]})}export{r as default};

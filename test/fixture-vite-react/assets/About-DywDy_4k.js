@@ -1,0 +1,1 @@
+import{t as e}from"./index-D-sVEsc9.js";var t=e();function n(){return(0,t.jsxs)(`main`,{children:[(0,t.jsx)(`h1`,{id:`about`,children:`关于`}),(0,t.jsx)(`p`,{children:`这是一个用于验证 TapePack 兼容性的 Vite + React 应用。`.repeat(20)})]})}export{n as default};

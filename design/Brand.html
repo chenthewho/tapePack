@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>视觉规范</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function () {
+  var hide = document.createElement('style');
+  hide.textContent = 'x-dc{display:none!important}';
+  document.head.appendChild(hide);
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  window.DCLogic = class DCLogic {
+    constructor(props) { this.props = props || {}; this.state = {}; }
+    setState(p) {
+      var patch = typeof p === 'function' ? p(this.state, this.props) : p;
+      this.state = Object.assign({}, this.state, patch);
+      if (this.__schedule) this.__schedule();
+    }
+    forceUpdate() { if (this.__schedule) this.__schedule(); }
+    renderVals() { return {}; }
+  };
+
+  var WHOLE = /^\s*\{\{([^}]+)\}\}\s*$/;
+  var ANY = /\{\{([^}]+)\}\}/g;
+  function lit(p) {
+    if (p === 'true') return { v: true };
+    if (p === 'false') return { v: false };
+    if (p === 'null') return { v: null };
+    if (/^-?\d+(\.\d+)?$/.test(p)) return { v: parseFloat(p) };
+    if (/^(['"]).*\1$/.test(p)) return { v: p.slice(1, -1) };
+    return null;
+  }
+  function resolve(p, sc) {
+    p = String(p).trim().replace(/^\{\{|\}\}$/g, '').trim();
+    var l = lit(p);
+    if (l) return l.v;
+    var parts = p.split('.'), cur = sc;
+    for (var i = 0; i < parts.length; i++) { if (cur == null) return undefined; cur = cur[parts[i]]; }
+    return cur;
+  }
+  function interp(s, sc) {
+    return s.replace(ANY, function (_, p) { var v = resolve(p, sc); return v == null ? '' : String(v); });
+  }
+
+  function kids(node, sc, out) { for (var c = node.firstChild; c; c = c.nextSibling) build(c, sc, out); }
+  function build(node, sc, out) {
+    if (node.nodeType === 3) {
+      var t = node.data;
+      out.push(document.createTextNode(t.indexOf('{{') >= 0 ? interp(t, sc) : t));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var tag = node.localName;
+    if (tag === 'helmet') return;
+    if (tag === 'sc-for') {
+      var list = resolve(node.getAttribute('list') || '', sc) || [];
+      var as = node.getAttribute('as') || 'item';
+      list.forEach(function (item, i) { var s2 = Object.assign({}, sc); s2[as] = item; s2.$index = i; kids(node, s2, out); });
+      return;
+    }
+    if (tag === 'sc-if') { if (resolve(node.getAttribute('value') || '', sc)) kids(node, sc, out); return; }
+    var el = node.namespaceURI === SVG ? document.createElementNS(SVG, tag) : document.createElement(tag);
+    el.__h = {};
+    el.__a = {};
+    var setA = function (k, v) { el.__a[k] = v; el.setAttribute(k, v); };
+    for (var i = 0; i < node.attributes.length; i++) {
+      var a = node.attributes[i], n = a.name, val = a.value;
+      if (/^hint-/.test(n)) continue;
+      var m = WHOLE.exec(val);
+      if (n === 'key') { el.__key = m ? String(resolve(m[1], sc)) : val; continue; }
+      if (m) {
+        var raw = resolve(m[1], sc);
+        if (n === 'ref') { if (typeof raw === 'function') el.__ref = raw; continue; }
+        if (/^on/.test(n)) {
+          if (typeof raw === 'function') {
+            var ev = n.slice(2).toLowerCase();
+            if (ev === 'change' && (tag === 'input' || tag === 'textarea')) ev = 'input';
+            el.__h[ev] = raw;
+          }
+          continue;
+        }
+        var aria = /^aria-/.test(n);
+        if (raw == null || (raw === false && !aria)) continue;
+        if (n === 'value' && (tag === 'input' || tag === 'textarea' || tag === 'select')) el.__value = String(raw);
+        setA(n, raw === true && !aria ? '' : String(raw));
+      } else {
+        setA(n, val.indexOf('{{') >= 0 ? interp(val, sc) : val);
+      }
+    }
+    var cs = [];
+    kids(node, sc, cs);
+    cs.forEach(function (c) { el.appendChild(c); });
+    out.push(el);
+  }
+
+  function bind(el) {
+    if (!el.__h) return;
+    el.__b = el.__b || {};
+    Object.keys(el.__h).forEach(function (ev) {
+      if (el.__b[ev]) return;
+      el.__b[ev] = true;
+      el.addEventListener(ev, function (e) { var f = el.__h && el.__h[ev]; if (f) f(e); });
+    });
+  }
+  var pendingRefs = [];
+  function bindTree(n) {
+    if (n.nodeType !== 1) return;
+    bind(n);
+    if (n.__value !== undefined) n.value = n.__value;
+    if (n.__ref) pendingRefs.push([n.__ref, n]);
+    for (var c = n.firstChild; c; c = c.nextSibling) bindTree(c);
+  }
+  function same(a, b) {
+    return a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.namespaceURI === b.namespaceURI && a.localName === b.localName && a.__key === b.__key));
+  }
+  function morphKids(parent, nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var nw = nodes[i], old = parent.childNodes[i];
+      if (!old) { parent.appendChild(nw); bindTree(nw); }
+      else if (same(old, nw)) morphNode(old, nw);
+      else { parent.replaceChild(nw, old); bindTree(nw); }
+    }
+    while (parent.childNodes.length > nodes.length) parent.removeChild(parent.lastChild);
+  }
+  function morphNode(old, nw) {
+    if (old.nodeType === 3) { if (old.data !== nw.data) old.data = nw.data; return; }
+    // 与上一次模板产出的属性比较（同 React 比较 props），脚本直接改过的样式不会被冲掉
+    var oa = old.__a || {}, na = nw.__a || {}, k;
+    for (k in oa) if (!(k in na)) old.removeAttribute(k);
+    for (k in na) if (oa[k] !== na[k]) old.setAttribute(k, na[k]);
+    old.__a = na;
+    old.__h = nw.__h;
+    bind(old);
+    if (nw.__ref && old.__ref !== nw.__ref) { old.__ref = nw.__ref; pendingRefs.push([nw.__ref, old]); }
+    if (nw.__value !== undefined && old.value !== nw.__value) old.value = nw.__value;
+    morphKids(old, Array.prototype.slice.call(nw.childNodes));
+  }
+
+  function boot() {
+    var xdc = document.querySelector('x-dc');
+    var script = document.querySelector('script[data-dc-script]');
+    if (!xdc || !script) return;
+    var helmet = xdc.querySelector('helmet');
+    if (helmet) { Array.prototype.slice.call(helmet.children).forEach(function (c) { document.head.appendChild(c); }); helmet.remove(); }
+    var Comp = new Function('DCLogic', script.textContent + '\n;return Component;')(window.DCLogic);
+    var inst = new Comp({});
+    var mount = document.createElement('div');
+    mount.id = 'dc-mount';
+    xdc.parentNode.insertBefore(mount, xdc);
+    var pending = false;
+    function render() {
+      var out = []; kids(xdc, inst.renderVals() || {}, out); morphKids(mount, out);
+      var refs = pendingRefs; pendingRefs = [];
+      refs.forEach(function (r) { r[0](r[1]); });
+    }
+    inst.__schedule = function () { if (pending) return; pending = true; Promise.resolve().then(function () { pending = false; render(); }); };
+    render();
+    if (inst.componentDidMount) inst.componentDidMount();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=Instrument+Serif:ital@0;1&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap">
+<style>
+body{margin:0;background:#EFEEEA}
+.bs{--mono:'IBM Plex Mono','Noto Sans SC',ui-monospace,monospace;--disp:'Archivo','Noto Sans SC',sans-serif;--serif:'Instrument Serif',serif;font-family:var(--disp)}
+.bs *{box-sizing:border-box}
+.bs button{font:inherit;color:inherit;cursor:pointer}
+@keyframes bs-spin{to{transform:rotate(360deg)}}
+@keyframes bs-rise{0%,15%{transform:translateY(70%);opacity:0;filter:blur(8px)}45%,100%{transform:none;opacity:1;filter:none}}
+@keyframes bs-grow{0%,15%{width:100%}50%,100%{width:20%}}
+@keyframes bs-count{0%{content:"000"}20%{content:"184"}40%{content:"372"}60%{content:"561"}80%{content:"748"}100%{content:"999"}}
+.bs-spin-slow{animation:bs-spin 4s linear infinite;transform-box:fill-box;transform-origin:center}
+.bs-spin-fast{animation:bs-spin 1.6s linear infinite;transform-box:fill-box;transform-origin:center}
+.bs-rise{display:inline-block;animation:bs-rise 3s cubic-bezier(.2,.8,.2,1) infinite}
+.bs-grow{animation:bs-grow 3s cubic-bezier(.2,.8,.2,1) infinite}
+.bs-count::after{content:"000";animation:bs-count 5s steps(1) infinite}
+@media (prefers-reduced-motion:reduce){.bs *{animation:none !important}}
+</style>
+</helmet>
+<div class="bs" style="width: 1440px; height: 1040px; background: #EFEEEA; color: #111111; padding: 56px 64px; display: flex; flex-direction: column; gap: 36px">
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 14px; border-bottom: 1.5px solid #111111">
+    <h1 style="margin: 0; font-size: 40px; font-weight: 900">视觉规范</h1>
+    <span style="font-family: var(--mono); font-size: 12px; letter-spacing: .08em; color: #5F5E5A">米白纸面 · 墨黑 · 一抹信号橙</span>
+  </div>
+
+  <div style="display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 48px">
+    <section aria-label="色彩">
+      <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A; padding-bottom: 10px; border-bottom: 1px solid rgba(17,17,17,.14)">01 · 色彩</div>
+      <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; height: 140px; margin-top: 16px; border: 1.5px solid #111111">
+        <div style="background: #F04D12; padding: 12px; display: flex; flex-direction: column; justify-content: flex-end"><b style="font-size: 15px">信号橙</b><span style="font-family: var(--mono); font-size: 11px">#F04D12</span></div>
+        <div style="background: #111111; color: #EFEEEA; padding: 12px; display: flex; flex-direction: column; justify-content: flex-end"><b style="font-size: 15px">墨黑</b><span style="font-family: var(--mono); font-size: 11px">#111111</span></div>
+        <div style="background: #EFEEEA; padding: 12px; display: flex; flex-direction: column; justify-content: flex-end; border-left: 1.5px solid #111111"><b style="font-size: 15px">纸面</b><span style="font-family: var(--mono); font-size: 11px">#EFEEEA</span></div>
+      </div>
+      <sc-for list="{{uses}}" as="u" hint-placeholder-count="4">
+        <div style="display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(17,17,17,.14); font-size: 14px">
+          <span style="flex: none; width: 14px; height: 14px; margin-top: 3px; border: 1px solid #111111; background: {{u.c}}"></span>
+          <span><b>{{u.t}}</b><span style="display: block; font-size: 12px; color: #5F5E5A; margin-top: 2px">{{u.d}}</span></span>
+        </div>
+      </sc-for>
+    </section>
+
+    <section aria-label="字体">
+      <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A; padding-bottom: 10px; border-bottom: 1px solid rgba(17,17,17,.14)">02 · 字体</div>
+      <div style="padding: 16px 0; border-bottom: 1px solid rgba(17,17,17,.14)">
+        <div style="font-stretch: 125%; font-weight: 900; font-size: 96px; line-height: .9; letter-spacing: -.04em; color: #F04D12">50–80<span style="font-size: .5em">%</span></div>
+        <div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A; margin-top: 8px">Archivo 宽 125 · 900 · 省钱数字与字标</div>
+      </div>
+      <div style="padding: 16px 0; border-bottom: 1px solid rgba(17,17,17,.14)">
+        <div style="font-weight: 900; font-size: 32px; line-height: 1.2">按下 <span style="font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 1.15em">Play</span>，开始省钱。</div>
+        <div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A; margin-top: 8px">Noto Sans SC 900 · 斜体衬线只点缀一个英文词</div>
+      </div>
+      <div style="padding: 16px 0">
+        <div style="font-family: var(--mono); font-size: 13px; letter-spacing: .08em"><b style="color: #F04D12">02</b> / 能省多少</div>
+        <div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A; margin-top: 8px">IBM Plex Mono · 标签、按钮、数据</div>
+      </div>
+    </section>
+
+    <section aria-label="组件">
+      <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A; padding-bottom: 10px; border-bottom: 1px solid rgba(17,17,17,.14)">03 · 组件</div>
+      <div style="display: flex; flex-direction: column; gap: 18px; margin-top: 18px">
+        <div style="display: flex; gap: 8px">
+          <button type="button" style="min-height: 54px; padding: 0 24px; border: 1.5px solid #111111; border-radius: 2px; background: #F04D12; color: #111111; font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: .1em; box-shadow: 0 6px 0 -2px #111111">▶ 开始压缩</button>
+          <button type="button" style="min-height: 54px; padding: 0 24px; border: 1.5px solid #111111; border-radius: 2px; background: transparent; font-family: var(--mono); font-size: 13px; letter-spacing: .1em">看看能省多少</button>
+        </div>
+        <div style="display: flex; gap: 6px">
+          <button type="button" aria-pressed="true" style="min-height: 44px; padding: 0 18px; border: 1.5px solid #111111; border-radius: 999px; background: #111111; color: #EFEEEA; font-size: 14px; font-weight: 700">文档站</button>
+          <button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 18px; border: 1.5px solid rgba(17,17,17,.3); border-radius: 999px; background: transparent; font-size: 14px; font-weight: 700">单页应用</button>
+        </div>
+        <div style="display: flex; align-items: center; gap: 16px; padding: 16px; border: 1.5px solid #111111; background: #F7F6F3">
+          <span style="font-stretch: 125%; font-weight: 900; font-size: 48px; line-height: .9; color: #F04D12; -webkit-text-stroke: 1px #111111">01</span>
+          <span><b style="font-size: 18px">拖入站点</b><span style="display: block; font-size: 13px; color: #5F5E5A">步骤卡</span></span>
+        </div>
+        <div style="background: #111111; color: #EFEEEA; padding: 16px">
+          <div style="display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: #B3B2AC"><span>直接上传 → 用 TapePack</span><span>对比条</span></div>
+          <div style="height: 12px; margin-top: 10px; background: #3A3A38"></div>
+          <div style="height: 12px; margin-top: 6px; background: #262624"><div style="width: 20%; height: 12px; background: #F04D12"></div></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section aria-label="动效" style="flex: 1; display: flex; flex-direction: column">
+    <div style="font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: #5F5E5A; padding-bottom: 10px; border-bottom: 1px solid rgba(17,17,17,.14)">04 · 动效（尊重 prefers-reduced-motion）</div>
+    <div style="flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-left: 1px solid rgba(17,17,17,.14)">
+      <div style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.14)">
+        <div style="flex: 1; min-height: 110px; display: flex; align-items: center; justify-content: center">
+          <svg viewBox="0 0 160 70" width="150" aria-hidden="true"><rect x="1" y="1" width="158" height="68" rx="34" fill="none" stroke="#111111" style="stroke-width: 1.5"></rect><g class="bs-spin-slow"><circle cx="48" cy="35" r="16" fill="none" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="46.5" y="21" width="3" height="6" fill="#111111"></rect><rect x="46.5" y="21" width="3" height="6" fill="#111111" transform="rotate(120 48 35)"></rect><rect x="46.5" y="21" width="3" height="6" fill="#111111" transform="rotate(240 48 35)"></rect></g><circle cx="112" cy="35" r="20" fill="#F04D12"></circle><g class="bs-spin-fast"><circle cx="112" cy="35" r="12" fill="#EFEEEA" stroke="#111111" style="stroke-width: 1.5"></circle><rect x="110.5" y="25" width="3" height="5" fill="#111111"></rect></g></svg>
+        </div>
+        <div style="padding: 12px 16px; border-top: 1px solid rgba(17,17,17,.14)"><b style="font-size: 14px">磁带轮</b><div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A; margin-top: 4px">大盘慢转，小盘快转</div></div>
+      </div>
+      <div style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.14)">
+        <div style="flex: 1; min-height: 110px; display: flex; align-items: center; justify-content: center; overflow: hidden; font-stretch: 125%; font-weight: 900; font-size: 36px; letter-spacing: -.03em">
+          <span class="bs-rise" style="animation-delay: 0s">T</span><span class="bs-rise" style="animation-delay: .05s">A</span><span class="bs-rise" style="animation-delay: .1s">P</span><span class="bs-rise" style="animation-delay: .15s">E</span>
+        </div>
+        <div style="padding: 12px 16px; border-top: 1px solid rgba(17,17,17,.14)"><b style="font-size: 14px">字标升起</b><div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A; margin-top: 4px">首屏一次</div></div>
+      </div>
+      <div style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.14)">
+        <div style="flex: 1; min-height: 110px; padding: 0 28px; display: flex; flex-direction: column; justify-content: center; gap: 6px">
+          <div style="height: 12px; background: #C9C8C2"></div>
+          <div class="bs-grow" style="height: 12px; background: #F04D12"></div>
+        </div>
+        <div style="padding: 12px 16px; border-top: 1px solid rgba(17,17,17,.14)"><b style="font-size: 14px">对比条收缩</b><div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A; margin-top: 4px">切换站点类型时平滑过渡</div></div>
+      </div>
+      <div style="display: flex; flex-direction: column; border-right: 1px solid rgba(17,17,17,.14)">
+        <div style="flex: 1; min-height: 110px; display: flex; align-items: center; justify-content: center; gap: 10px">
+          <span class="bs-count" style="font-family: var(--mono); font-size: 28px; letter-spacing: .1em"></span>
+          <span style="width: 26px; height: 3px; background: #F04D12"></span>
+        </div>
+        <div style="padding: 12px 16px; border-top: 1px solid rgba(17,17,17,.14)"><b style="font-size: 14px">走带计数器</b><div style="font-family: var(--mono); font-size: 11px; color: #5F5E5A; margin-top: 4px">滚动进度 000–999</div></div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const uses = [
+      { c: '#F04D12', t: '省钱数字、主按钮、步骤编号', d: '每屏只出现在最重要的一两处' },
+      { c: '#111111', t: '文字、对比面板、次按钮描边', d: '黑底上的橙色最醒目' },
+      { c: '#E6E5E0', t: '卡片媒体区、次级块', d: '与纸面拉开一点层次' },
+      { c: '#5F5E5A', t: '说明文字', d: '在纸面上对比度 5.6:1' },
+    ];
+    return { uses };
+  }
+}
+</script>
+</body>
+</html>

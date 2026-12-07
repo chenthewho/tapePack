@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>跨卷延后模块</title></head>
+<body>
+<p id="out">loading</p>
+<!-- 引用一个不存在的脚本：同浏览器，它失败不能拦下后面的脚本（1.2.300 引用不存在的 /domain-migration.js 曾卡在「正在加载」） -->
+<script defer src="/missing-on-purpose.js"></script>
+<script type="module" src="./util.js"></script>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+{
+  "name": "@tapepack/mcp",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "TapePack 的 MCP Server：让 AI 构建器（Claude Code、TapeCode 等）压缩站点并部署到 DeWEB 链上",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "tapepack",
+    "deweb",
+    "tapeout",
+    "onchain",
+    "deploy"
+  ],
+  "bin": {
+    "tapepack-mcp": "src/server.mjs"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "zod": "^3.23.0",
+    "@tapepack/core": "^0.2.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenthewho/tapePack.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/chenthewho/tapePack#readme",
+  "bugs": {
+    "url": "https://github.com/chenthewho/tapePack/issues"
+  },
+  "author": "thewho"
+}

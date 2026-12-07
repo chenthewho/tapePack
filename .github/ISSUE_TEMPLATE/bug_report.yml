@@ -1,0 +1,45 @@
+name: Bug report / 问题反馈
+description: 报告一个可复现的问题（不要在这里贴私钥或助记词）
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请先确认：**任何私钥 / 助记词 / 完整钱包文件都不要贴在这里**；安全问题请走 [SECURITY.md](https://github.com/chenthewho/tapePack/blob/main/SECURITY.md) 的私密渠道。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 期望的结果与实际的结果
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 用了哪个包（core / mcp / web）、哪条命令或哪个页面、站点大概是什么类型（单页 / 多页 / Vite / React / 图片多…）
+      placeholder: |
+        1. npm i @tapepack/core@x.y.z
+        2. node ... pack ./dist out
+        3. 观察到 ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错 / 日志
+      description: 相关输出（请把钱包地址、交易哈希、站点名等敏感信息按需打码）
+      render: shell
+  - type: input
+    id: versions
+    attributes:
+      label: 版本
+      placeholder: tapepack 0.2.x / Node 22.x / 浏览器与钱包插件版本
+    validations:
+      required: true
+  - type: dropdown
+    id: chain
+    attributes:
+      label: 相关链
+      multiple: true
+      options: [BNB Smart Chain, X Layer, Base, 与链无关]

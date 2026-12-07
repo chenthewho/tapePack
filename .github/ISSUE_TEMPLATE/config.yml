@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全问题 / Security issue
+    url: https://github.com/chenthewho/tapePack/security/advisories/new
+    about: 请勿公开提交安全漏洞；使用 GitHub 私密报告
+  - name: 使用问题 / Usage questions
+    url: https://1-2-344.tapekit.org/
+    about: 网页版使用说明与常见问题（FAQ）
